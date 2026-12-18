@@ -1,0 +1,15 @@
+{
+  "version": "1.0",
+  "project": "GymFlow",
+  "workflow": {
+    "autoCommit": true,
+    "requireTests": false,
+    "requireReview": false,
+    "branchPerPhase": true,
+    "commitConvention": "conventional",
+    "_auto_chain_active": false
+  },
+  "agents": {
+    "profile": "balanced"
+  }
+}

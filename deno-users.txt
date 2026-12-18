@@ -1,0 +1,25 @@
+Grip Gym Demo Users (Firebase Project: gripgymflow)
+App URL: http://127.0.0.1:4173
+Gym Name: Grip Gym Demo
+Gym Code: GRIP-8544
+Total Users: 15 (1 Owner, 2 Trainers, 12 Members)
+
+================================================================================
+No. | Role    | Name            | Email (ID)                   | Password
+----+---------+-----------------+------------------------------+----------------
+ 1  | owner   | Aarav Sharma    | owner.demo@gripdemo.com      | GripOwner#1
+ 2  | trainer | Rahul Mehta     | trainer1.demo@gripdemo.com   | GripCoach#1
+ 3  | trainer | Anika Rao       | trainer2.demo@gripdemo.com   | GripCoach#2
+ 4  | member  | Ravi Kumar      | member1.demo@gripdemo.com    | GripMem#01
+ 5  | member  | Neha Singh      | member2.demo@gripdemo.com    | GripMem#02
+ 6  | member  | Arjun Das       | member3.demo@gripdemo.com    | GripMem#03
+ 7  | member  | Priya Nair      | member4.demo@gripdemo.com    | GripMem#04
+ 8  | member  | Vikram Joshi    | member5.demo@gripdemo.com    | GripMem#05
+ 9  | member  | Sneha Patel     | member6.demo@gripdemo.com    | GripMem#06
+10  | member  | Karan Verma     | member7.demo@gripdemo.com    | GripMem#07
+11  | member  | Meera Iyer      | member8.demo@gripdemo.com    | GripMem#08
+12  | member  | Rohan Kapoor    | member9.demo@gripdemo.com    | GripMem#09
+13  | member  | Divya Menon     | member10.demo@gripdemo.com   | GripMem#10
+14  | member  | Siddharth Roy   | member11.demo@gripdemo.com   | GripMem#11
+15  | member  | Ananya Gupta    | member12.demo@gripdemo.com   | GripMem#12
+================================================================================

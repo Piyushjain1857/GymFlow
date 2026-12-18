@@ -1,0 +1,354 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function uid() {
+      return request.auth.uid;
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function myGymId() {
+      return userDoc().data.gymId;
+    }
+
+    function myRole() {
+      return userDoc().data.role;
+    }
+
+    function owner() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && myRole() == "owner";
+    }
+
+    function sameGym() {
+      return signedIn() && resource.data.gymId == myGymId();
+    }
+
+    function incomingSameGym() {
+      return signedIn() && request.resource.data.gymId == myGymId();
+    }
+
+    // Public, single-doc lookup so a not-yet-registered member can resolve a
+    // gym code -> gymId. Listing is blocked to prevent harvesting all codes.
+    match /gym_codes/{code} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.gymId == uid()
+        && request.resource.data.code == code;
+      allow update, delete: if false;
+    }
+
+    match /public_gyms/{gymName} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.gymId == uid();
+      allow update, delete: if false;
+    }
+
+    match /users/{userId} {
+      allow read: if signedIn() && (uid() == userId || owner());
+      // Self-create only. Owner mints their own gym (gymId == their uid).
+      // Member joins an existing gym only if the code they used really maps to
+      // that gymId — this closes the "claim any gymId" hole.
+      allow create: if signedIn() && uid() == userId && (
+        (
+          request.resource.data.role == "owner"
+          && request.resource.data.gymId == userId
+        )
+        || (
+          request.resource.data.role == "member"
+          && exists(/databases/$(database)/documents/gym_codes/$(request.resource.data.gymCodeUsed))
+          && get(/databases/$(database)/documents/gym_codes/$(request.resource.data.gymCodeUsed)).data.gymId
+               == request.resource.data.gymId
+        )
+        || (
+          request.resource.data.role == "trainer"
+          && exists(/databases/$(database)/documents/gym_codes/$(request.resource.data.gymCodeUsed))
+          && get(/databases/$(database)/documents/gym_codes/$(request.resource.data.gymCodeUsed)).data.gymId
+               == request.resource.data.gymId
+        )
+      );
+      allow update: if signedIn() && (uid() == userId || owner());
+      allow delete: if owner();
+    }
+
+    // Per-gym settings (doc id == gymId). Fixes the old shared "profile" doc
+    // that let one gym overwrite another's settings.
+    match /gym_settings/{gymId} {
+      allow read: if signedIn() && myGymId() == gymId;
+      allow create, update: if owner()
+        && gymId == myGymId()
+        && request.resource.data.gymId == myGymId();
+      allow delete: if false;
+    }
+
+    // Roster. Owner manages freely; a self-registering member may create only
+    // their own Pending roster row (linked by uid).
+    match /members/{docId} {
+      allow read: if sameGym();
+      allow create: if incomingSameGym() && (
+        owner()
+        || (
+          myRole() == "member"
+          && request.resource.data.uid == uid()
+          && request.resource.data.status == "Pending"
+        )
+      );
+      allow update: if sameGym() && incomingSameGym() && (
+        owner()
+        || (
+          signedIn()
+          && (resource.data.uid == uid() || resource.data.email == request.auth.token.email)
+          && request.resource.data.uid == uid()
+          && request.resource.data.status == resource.data.status
+        )
+      );
+      allow delete: if owner() && sameGym();
+    }
+
+    // Attendance. Owner manages freely; a member may create check-ins only for
+    // their OWN roster row (the members doc whose uid matches the caller).
+    match /attendance/{docId} {
+      allow read: if sameGym();
+      allow create: if incomingSameGym() && (
+        owner()
+        || (
+          myRole() == "member"
+          && request.resource.data.gymId == myGymId()
+          && exists(/databases/$(database)/documents/members/$(request.resource.data.memberId))
+          && get(/databases/$(database)/documents/members/$(request.resource.data.memberId)).data.uid == uid()
+        )
+      );
+      allow update, delete: if owner() && sameGym();
+    }
+
+    // Trainer roster. Owner manages freely; a self-registering trainer may create
+    // only their own Pending roster row (linked by uid).
+    match /trainers/{docId} {
+      allow read: if sameGym();
+      allow create: if incomingSameGym() && (
+        owner()
+        || (
+          myRole() == "trainer"
+          && request.resource.data.uid == uid()
+          && request.resource.data.status == "Pending"
+        )
+      );
+      allow update: if owner() && sameGym() && incomingSameGym();
+      allow delete: if owner() && sameGym();
+    }
+
+    // Trainer self check-in. A trainer may create check-ins only for their OWN
+    // roster row (the trainers doc whose uid matches the caller).
+    match /trainer_attendance/{docId} {
+      allow read: if sameGym();
+      allow create: if incomingSameGym() && (
+        owner()
+        || (
+          myRole() == "trainer"
+          && request.resource.data.gymId == myGymId()
+          && exists(/databases/$(database)/documents/trainers/$(request.resource.data.trainerId))
+          && get(/databases/$(database)/documents/trainers/$(request.resource.data.trainerId)).data.uid == uid()
+        )
+      );
+      allow update, delete: if owner() && sameGym();
+    }
+
+    // Workout module library. Owners manage all same-gym modules. Trainers can
+    // create/update only templates tied to their own trainer roster row.
+    match /workout_templates/{docId} {
+      allow read: if sameGym();
+      allow create: if incomingSameGym() && (
+        owner()
+        || (
+          myRole() == "trainer"
+          && request.resource.data.createdByRole == "trainer"
+          && request.resource.data.createdByUid == uid()
+          && request.resource.data.gymId == myGymId()
+          && (
+            request.resource.data.visibility == "private"
+            || request.resource.data.visibility == "basic"
+          )
+          && exists(/databases/$(database)/documents/trainers/$(request.resource.data.trainerId))
+          && get(/databases/$(database)/documents/trainers/$(request.resource.data.trainerId)).data.uid == uid()
+        )
+      );
+      allow update: if sameGym() && incomingSameGym() && (
+        owner()
+        || (
+          myRole() == "trainer"
+          && resource.data.createdByRole == "trainer"
+          && resource.data.createdByUid == uid()
+          && request.resource.data.createdByRole == "trainer"
+          && request.resource.data.createdByUid == uid()
+          && request.resource.data.trainerId == resource.data.trainerId
+          && (
+            request.resource.data.visibility == "private"
+            || request.resource.data.visibility == "basic"
+          )
+          && exists(/databases/$(database)/documents/trainers/$(resource.data.trainerId))
+          && get(/databases/$(database)/documents/trainers/$(resource.data.trainerId)).data.uid == uid()
+        )
+      );
+      allow delete: if owner() && sameGym();
+    }
+
+    // Trainer-authored workout sessions. Any same-gym user can read (member sees
+    // their own client-side). Trainer can create sessions for members in their gym
+    // by proving the trainerId in the doc matches their own trainers roster uid.
+    match /workout_sessions/{docId} {
+      allow read: if sameGym();
+      allow create: if incomingSameGym() && (
+        owner()
+        || (
+          myRole() == "trainer"
+          && request.resource.data.gymId == myGymId()
+          && exists(/databases/$(database)/documents/trainers/$(request.resource.data.trainerId))
+          && get(/databases/$(database)/documents/trainers/$(request.resource.data.trainerId)).data.uid == uid()
+        )
+      );
+      allow update, delete: if owner() && sameGym();
+    }
+
+    // Trainer-to-member template assignments. Any same-gym user can read. Trainer
+    // can create assignments for members in their gym using the same uid check.
+    match /workout_assignments/{docId} {
+      allow read: if sameGym();
+      allow create: if incomingSameGym() && (
+        owner()
+        || (
+          myRole() == "trainer"
+          && request.resource.data.gymId == myGymId()
+          && exists(/databases/$(database)/documents/trainers/$(request.resource.data.trainerId))
+          && get(/databases/$(database)/documents/trainers/$(request.resource.data.trainerId)).data.uid == uid()
+        )
+      );
+      allow update: if (owner() || myRole() == "trainer") && sameGym() && incomingSameGym();
+      allow delete: if owner() && sameGym();
+    }
+
+    match /exercise_library/{docId} {
+      allow read: if sameGym();
+      allow create: if incomingSameGym() && (
+        owner()
+        || myRole() == "trainer"
+        || (myRole() == "member" && request.resource.data.createdByUid == uid())
+      );
+      allow update: if sameGym() && incomingSameGym() && (
+        owner()
+        || (resource.data.createdByUid == uid())
+      );
+      allow delete: if sameGym() && (
+        owner()
+        || (resource.data.createdByUid == uid())
+      );
+    }
+
+    match /workout_logs/{docId} {
+      allow read: if sameGym();
+      allow create: if incomingSameGym() && (
+        owner()
+        || (
+          myRole() == "member"
+          && exists(/databases/$(database)/documents/members/$(request.resource.data.memberId))
+          && get(/databases/$(database)/documents/members/$(request.resource.data.memberId)).data.uid == uid()
+        )
+      );
+      allow update: if sameGym() && incomingSameGym() && (
+        owner()
+        || (
+          myRole() == "member"
+          && exists(/databases/$(database)/documents/members/$(resource.data.memberId))
+          && get(/databases/$(database)/documents/members/$(resource.data.memberId)).data.uid == uid()
+        )
+      );
+      allow delete: if sameGym() && (
+        owner()
+        || (
+          myRole() == "member"
+          && exists(/databases/$(database)/documents/members/$(resource.data.memberId))
+          && get(/databases/$(database)/documents/members/$(resource.data.memberId)).data.uid == uid()
+        )
+      );
+    }
+
+    match /workout_schedules/{docId} {
+      allow read: if sameGym();
+      allow create: if incomingSameGym() && (
+        owner()
+        || (
+          myRole() == "member"
+          && exists(/databases/$(database)/documents/members/$(request.resource.data.memberId))
+          && get(/databases/$(database)/documents/members/$(request.resource.data.memberId)).data.uid == uid()
+        )
+      );
+      allow update: if sameGym() && incomingSameGym() && (
+        owner()
+        || (
+          myRole() == "member"
+          && exists(/databases/$(database)/documents/members/$(resource.data.memberId))
+          && get(/databases/$(database)/documents/members/$(resource.data.memberId)).data.uid == uid()
+        )
+      );
+      allow delete: if sameGym() && (
+        owner()
+        || (
+          myRole() == "member"
+          && exists(/databases/$(database)/documents/members/$(resource.data.memberId))
+          && get(/databases/$(database)/documents/members/$(resource.data.memberId)).data.uid == uid()
+        )
+      );
+    }
+
+    match /progress_records/{docId} {
+      allow read: if sameGym();
+      allow create: if incomingSameGym() && (
+        owner()
+        || (
+          myRole() == "member"
+          && exists(/databases/$(database)/documents/members/$(request.resource.data.memberId))
+          && get(/databases/$(database)/documents/members/$(request.resource.data.memberId)).data.uid == uid()
+        )
+      );
+      allow update: if sameGym() && incomingSameGym() && (
+        owner()
+        || (
+          myRole() == "member"
+          && exists(/databases/$(database)/documents/members/$(resource.data.memberId))
+          && get(/databases/$(database)/documents/members/$(resource.data.memberId)).data.uid == uid()
+        )
+      );
+      allow delete: if sameGym() && (
+        owner()
+        || (
+          myRole() == "member"
+          && exists(/databases/$(database)/documents/members/$(resource.data.memberId))
+          && get(/databases/$(database)/documents/members/$(resource.data.memberId)).data.uid == uid()
+        )
+      );
+    }
+
+    // Everything else (plans, payments, progress, workouts, reminders):
+    // same-gym read; owner-only writes.
+    match /membership_pauses/{docId} {
+      allow read: if sameGym();
+      allow create, update: if owner() && incomingSameGym();
+      allow delete: if owner() && sameGym();
+    }
+
+    match /{collection}/{docId} {
+      allow read: if sameGym();
+      allow create, update: if owner() && incomingSameGym();
+      allow delete: if owner() && sameGym();
+    }
+  }
+}

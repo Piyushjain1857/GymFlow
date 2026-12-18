@@ -12,7 +12,13 @@ export const renewalsModule = {
     const currency = settings?.currency || "INR";
     const watched = members
       .map((member) => ({ ...member, remaining: daysUntil(member.endDate), computedStatus: memberStatus(member) }))
-      .filter((member) => member.computedStatus !== "Paused" && member.remaining <= 7)
+      .filter((member) =>
+        member.computedStatus !== "Paused" &&
+        member.computedStatus !== "Pending" &&
+        member.computedStatus !== "Suspended" &&
+        Boolean(member.endDate) &&
+        member.remaining <= 7
+      )
       .sort((a, b) => a.remaining - b.remaining);
 
     if (this.activeView === "add") {
@@ -29,13 +35,13 @@ export const renewalsModule = {
             <label>Member
               <select name="memberId" required>
                 <option value="">Select member</option>
-                ${members.map(m => `<option value="${m.id}" ${this.prefilledMemberId === m.id ? "selected" : ""}>${escapeHtml(m.fullName)}</option>`).join("")}
+                ${members.map(m => `<option value="${escapeHtml(m.id)}" ${this.prefilledMemberId === m.id ? "selected" : ""}>${escapeHtml(m.fullName)}</option>`).join("")}
               </select>
             </label>
             <label>Plan
               <select name="planId" required>
                 <option value="">Select plan</option>
-                ${plans.map(p => `<option value="${p.id}">${escapeHtml(p.planName)}</option>`).join("")}
+                ${plans.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.planName)}</option>`).join("")}
               </select>
             </label>
             <label>Renewal date<input name="renewalDate" type="date" value="${today()}" required /></label>
@@ -84,7 +90,7 @@ export const renewalsModule = {
 
       const handleMemberChange = () => {
         const member = context.data.members.find((item) => item.id === form.memberId.value);
-        if (member?.planId) form.planId.value = member.planId;
+        form.planId.value = member?.planId || "";
         setPlanAmount(form, context);
       };
 
@@ -109,31 +115,36 @@ export const renewalsModule = {
         const baseDate = daysUntil(member.endDate) > 0 ? member.endDate : payload.renewalDate;
         const nextEndDate = addDays(baseDate, plan.durationDays);
         await withButtonLoading(form.querySelector("[type='submit']"), async () => {
-          const savedMember = await context.services.data.save(collections.members, {
-            ...member,
-            planId: plan.id,
-            startDate: payload.renewalDate,
-            endDate: nextEndDate,
-            status: "Active"
-          });
+          try {
+            const savedMember = await context.services.data.save(collections.members, {
+              ...member,
+              planId: plan.id,
+              startDate: payload.renewalDate,
+              endDate: nextEndDate,
+              status: "Active"
+            });
 
-          const savedPayment = await context.services.data.save(collections.payments, {
-            memberId: member.id,
-            planId: plan.id,
-            amount: Number(payload.amount),
-            date: payload.renewalDate,
-            method: payload.method,
-            collectedBy: context.profile.name,
-            status: "Paid",
-            receiptNumber: `RCPT-${Date.now().toString().slice(-8)}`
-          });
+            const savedPayment = await context.services.data.save(collections.payments, {
+              memberId: member.id,
+              uid: member.uid || "",
+              planId: plan.id,
+              amount: Number(payload.amount),
+              date: payload.renewalDate,
+              method: payload.method,
+              collectedBy: context.profile?.name || "Owner",
+              status: "Paid",
+              receiptNumber: `RCPT-${Date.now().toString().slice(-8)}`
+            });
 
-          context.toast("Membership renewed.");
-          this.activeView = "list";
-          this.prefilledMemberId = null;
-          form.reset();
-          context.applyChange(collections.members, savedMember);
-          context.applyChange(collections.payments, savedPayment);
+            context.toast("Membership renewed.");
+            this.activeView = "list";
+            this.prefilledMemberId = null;
+            form.reset();
+            context.applyChange(collections.members, savedMember);
+            context.applyChange(collections.payments, savedPayment);
+          } catch (err) {
+            context.toast(err.message || "Failed to renew membership.");
+          }
         }, "Renewing...");
       });
 

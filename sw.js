@@ -1,4 +1,4 @@
-const CACHE_NAME = "gymflow-v22";
+const CACHE_NAME = "gymflow-v24";
 const ASSETS = [
   "./",
   "./index.html",
@@ -11,7 +11,14 @@ const ASSETS = [
   "./assets/icon-512.png",
   "./assets/icon-maskable.png",
   "./lib/firebase-init.js",
+  "./lib/api-client.js",
+  "./lib/indian-foods.js",
+  "./lib/offline-queue.js",
   "./lib/exercises-pruned.json",
+  "./worker/src/qr.js",
+  "./worker/src/razorpay.js",
+  "./worker/src/whatsapp.js",
+  "./worker/src/ai.js",
   "./modules/utils.js",
   "./modules/auth.js",
   "./modules/dashboard.js",
@@ -30,7 +37,11 @@ const ASSETS = [
   "./modules/my-payments.js",
   "./modules/my-workout.js",
   "./modules/trainer-checkin.js",
-  "./modules/trainer-members.js"
+  "./modules/trainer-members.js",
+  "./modules/profile.js",
+  "./modules/leaderboard.js",
+  "./modules/ai-assistant.js",
+  "./modules/diet-planner.js"
 ];
 
 self.addEventListener("install", (event) => {
@@ -58,14 +69,15 @@ self.addEventListener("fetch", (event) => {
   const sameOrigin = url.origin === self.location.origin;
 
   // Network-first for our OWN app code + HTML, so a deploy is picked up
-  // immediately when online (cache is only a fallback for offline). This
-  // prevents an old cached bundle from running against newer data.
+  // immediately when online (cache is only a fallback for offline).
   if (sameOrigin) {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          if (response && response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          }
           return response;
         })
         .catch(() => caches.match(request).then((cached) => cached || caches.match("./index.html")))
@@ -73,14 +85,15 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Cache-first for cross-origin assets (fonts, Firebase SDK, SheetJS) — these
-  // are versioned by URL, so caching them is safe and saves bandwidth/offline.
+  // Cache-first for cross-origin assets (fonts, Firebase SDK, SheetJS, QR libs)
   event.respondWith(
     caches.match(request).then((cached) => {
       if (cached) return cached;
       return fetch(request).then((response) => {
-        const copy = response.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+        if (response && (response.ok || response.type === "opaque")) {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+        }
         return response;
       });
     })

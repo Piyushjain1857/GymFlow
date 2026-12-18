@@ -1,0 +1,15 @@
+name = "gymflow-api"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+ENVIRONMENT = "production"
+
+# Optional KV namespace for distributed rate limiting & webhook idempotency:
+# [[kv_namespaces]]
+# binding = "GYMFLOW_KV"
+# id = "YOUR_KV_NAMESPACE_ID"
+
+# Scheduled Cron Trigger for daily WhatsApp reminders (08:30 IST = 03:00 UTC):
+[triggers]
+crons = ["0 3 * * *"]

@@ -1,12 +1,25 @@
 import { downloadJson, escapeHtml, formData, pageHeader, withButtonLoading } from "./utils.js";
 
+const NOTIFICATION_LABELS = [
+  ["welcome", "New member welcome message"],
+  ["expiry_reminder", "General expiry reminder"],
+  ["expiry_7d", "7-day expiry reminder"],
+  ["expiry_3d", "3-day expiry reminder"],
+  ["expired", "Membership expired alert"],
+  ["payment_success", "Payment confirmation"],
+  ["payment_pending", "Payment pending reminder"],
+  ["renewal_confirm", "Renewal confirmation"],
+  ["birthday", "Birthday greeting"]
+];
+
 export const settingsModule = {
   render({ settings, services, profile }) {
     const isOwner = profile?.role === "owner";
+    const notifPrefs = settings?.notifications || {};
 
     return `
       ${pageHeader("Settings")}
-      <div class="work-grid">
+      <div class="settings-grid" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 18px; align-items: start;">
         <form class="panel stack" id="settings-form">
           <div class="panel-heading"><h2>Gym Profile</h2><span>${services.mode === "firebase" ? "Live" : "Demo"}</span></div>
           <div class="form-grid">
@@ -61,11 +74,26 @@ export const settingsModule = {
           </form>
         </section>
         <section class="panel stack">
+          <div class="panel-heading"><h2>WhatsApp Notifications</h2></div>
+          <p class="panel-hint">Enable or disable automated Meta WhatsApp Cloud API notification types.</p>
+          <form id="notifications-form" class="stack">
+            <div class="stack" style="gap:8px;">
+              ${NOTIFICATION_LABELS.map(([key, label]) => `
+                <label class="checkbox-label">
+                  <input type="checkbox" name="${key}" value="true" ${notifPrefs[key] !== false ? "checked" : ""} />
+                  ${escapeHtml(label)}
+                </label>
+              `).join("")}
+            </div>
+            <button class="primary-button" type="submit">Save notification settings</button>
+          </form>
+        </section>
+        <section class="panel stack">
           <div class="panel-heading"><h2>Backup &amp; Restore</h2></div>
           <p class="panel-hint">Download a full copy of your gym data, or restore from a previous export.</p>
           <div class="button-row">
             <button class="ghost-button" data-action="export" type="button">Export data</button>
-            <label class="file-button">Import JSON<input type="file" accept="application/json" data-action="import" /></label>
+            ${services.mode === "local" ? `<label class="file-button">Import JSON<input type="file" accept="application/json" data-action="import" /></label>` : ""}
           </div>
         </section>
         <section class="panel stack">
@@ -164,17 +192,24 @@ export const settingsModule = {
     const form = root.querySelector("#settings-form");
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const payload = formData(form);
-      payload.vipPlanEnabled = form.vipPlanEnabled.checked;
-      payload.vipPlanPrice = Number(payload.vipPlanPrice || 0);
-      const nameChanged = (payload.gymName || "") !== (context.settings?.gymName || "");
-      await context.services.data.saveSettings(payload);
-      context.toast("Settings saved.");
-      if (nameChanged) {
-        await context.refresh();
-      } else {
-        await context.refreshView();
-      }
+      await withButtonLoading(form.querySelector("[type='submit']"), async () => {
+        try {
+          const payload = formData(form);
+          payload.vipPlanEnabled = form.vipPlanEnabled.checked;
+          payload.vipPlanPrice = Number(payload.vipPlanPrice || 0);
+          const nameChanged = (payload.gymName || "") !== (context.settings?.gymName || "");
+          const savedSettings = await context.services.data.saveSettings(payload);
+          context.setSettings?.(savedSettings);
+          context.toast("Settings saved.");
+          if (nameChanged) {
+            await context.refresh();
+          } else {
+            await context.refreshView({ forceSettings: true });
+          }
+        } catch (err) {
+          context.toast(err.message || "Failed to save settings.");
+        }
+      }, "Saving...");
     });
 
     root.querySelector("[data-action='copy-code']")?.addEventListener("click", async () => {
@@ -187,29 +222,65 @@ export const settingsModule = {
     });
 
     root.querySelector("[data-action='export']")?.addEventListener("click", async () => {
-      const payload = await context.services.data.exportData();
-      downloadJson("gymflow-export.json", payload);
-      context.toast("Export ready.");
+      try {
+        const payload = await context.services.data.exportData();
+        downloadJson("gymflow-export.json", payload);
+        context.toast("Export ready.");
+      } catch (err) {
+        context.toast(err.message || "Failed to export data.");
+      }
     });
 
     root.querySelector("[data-action='import']")?.addEventListener("change", async (event) => {
       const file = event.target.files?.[0];
       if (!file) return;
-      const payload = JSON.parse(await file.text());
-      await context.services.data.importData(payload);
-      context.toast("Import complete.");
-      await context.refresh();
+      try {
+        const payload = JSON.parse(await file.text());
+        await context.services.data.importData(payload);
+        context.toast("Import complete.");
+        await context.refresh();
+      } catch (err) {
+        context.toast(err.message || "Invalid export file.");
+      } finally {
+        event.target.value = "";
+      }
+    });
+
+    const notifForm = root.querySelector("#notifications-form");
+    notifForm?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      await withButtonLoading(notifForm.querySelector("[type='submit']"), async () => {
+        try {
+          const notifications = {};
+          NOTIFICATION_LABELS.forEach(([key]) => {
+            notifications[key] = Boolean(notifForm.elements[key]?.checked);
+          });
+          const savedSettings = await context.services.data.saveSettings({ notifications });
+          context.setSettings?.(savedSettings);
+          context.toast("Notification preferences saved.");
+          await context.refreshView({ forceSettings: true });
+        } catch (err) {
+          context.toast(err.message || "Failed to save notification preferences.");
+        }
+      }, "Saving...");
     });
 
     const pauseLimitsForm = root.querySelector("#pause-limits-form");
     pauseLimitsForm?.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const payload = formData(pauseLimitsForm);
-      payload.maxPausesPerYear = Number(payload.maxPausesPerYear);
-      payload.maxPauseDays     = Number(payload.maxPauseDays);
-      await context.services.data.saveSettings(payload);
-      context.toast("Pause limits saved.");
-      await context.refreshView();
+      await withButtonLoading(pauseLimitsForm.querySelector("[type='submit']"), async () => {
+        try {
+          const payload = formData(pauseLimitsForm);
+          payload.maxPausesPerYear = Number(payload.maxPausesPerYear);
+          payload.maxPauseDays     = Number(payload.maxPauseDays);
+          const savedSettings = await context.services.data.saveSettings(payload);
+          context.setSettings?.(savedSettings);
+          context.toast("Pause limits saved.");
+          await context.refreshView({ forceSettings: true });
+        } catch (err) {
+          context.toast(err.message || "Failed to save pause limits.");
+        }
+      }, "Saving...");
     });
 
     // Delete Gym Double Confirmation & Password Verification logic
@@ -273,7 +344,7 @@ export const settingsModule = {
             await context.services.data.deleteGym(pwd);
             modal2.classList.add("hidden");
             context.toast("Gym and all data permanently deleted.");
-            context.navigate("auth");
+            location.hash = "#/";
           } catch (err) {
             if (errorMsg) {
               errorMsg.textContent = err.message || "Incorrect password. Gym deletion cancelled.";

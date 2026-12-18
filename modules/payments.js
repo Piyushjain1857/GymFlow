@@ -1,4 +1,5 @@
 import { collections, dateLabel, emptyState, escapeHtml, findName, formData, getAugmentedPayments, money, nameCell, optionList, pageHeader, statusClass, today, withButtonLoading } from "./utils.js";
+import { runRazorpayCheckout } from "../lib/api-client.js";
 
 async function _drawReceiptCanvas(payment, member, plan, settings) {
   const DPR    = 2;
@@ -379,11 +380,21 @@ export const paymentsModule = {
                 <option>Refunded</option>
               </select>
             </label>
+            <label>Payment Type
+              <select name="paymentType">
+                <option value="new_membership">New Membership</option>
+                <option value="renewal">Renewal</option>
+                <option value="pending_payment">Pending Balance</option>
+                <option value="partial_payment">Partial Payment</option>
+                <option value="upgrade">Plan Upgrade</option>
+              </select>
+            </label>
             <label>Collected by<input name="collectedBy" value="${escapeHtml(context.profile?.name || "Owner")}" maxlength="80" /></label>
             <label class="wide" style="grid-column: span 2;">Notes<textarea name="notes" rows="2" placeholder="Transaction remarks/details (e.g. UPI Ref ID, Discount reason)"></textarea></label>
           </div>
           <div class="button-row" style="margin-top:15px;">
             <button class="primary-button" type="submit">Save payment</button>
+            <button class="ghost-button" type="button" id="collect-razorpay-btn"><span class="material-symbols-outlined">payments</span>Collect via Razorpay</button>
             <button class="ghost-button" type="button" id="cancel-payment-btn-2">Cancel</button>
           </div>
         </form>
@@ -529,6 +540,8 @@ export const paymentsModule = {
           discAmount = Math.max(0, stdPrice - finalPrice);
         }
 
+        const member = (context.data.members || []).find((m) => m.id === payload.memberId);
+        if (member?.uid && !payload.uid) payload.uid = member.uid;
         payload.originalPrice = stdPrice;
         payload.discountType = discType;
         payload.discountValue = discVal;
@@ -544,6 +557,32 @@ export const paymentsModule = {
           form.reset();
           context.applyChange(collections.payments, saved);
         });
+      });
+
+      root.querySelector("#collect-razorpay-btn")?.addEventListener("click", async (e) => {
+        const btn = e.currentTarget;
+        const payload = formData(form);
+        if (!payload.memberId) {
+          context.toast("Select a member first.");
+          return;
+        }
+        await withButtonLoading(btn, async () => {
+          try {
+            const res = await runRazorpayCheckout(context, {
+              memberId: payload.memberId,
+              planId: payload.planId,
+              paymentType: payload.paymentType || "renewal",
+              amount: Number(payload.amount || 0)
+            });
+            context.toast("Razorpay payment verified and saved.");
+            this.activeView = "list";
+            this.prefilledMemberId = null;
+            if (res.member) context.applyChange(collections.members, res.member);
+            if (res.payment) context.applyChange(collections.payments, res.payment);
+          } catch (err) {
+            context.toast(err.message || "Razorpay payment failed.");
+          }
+        }, "Processing...");
       });
 
       const handleCancel = () => {

@@ -178,8 +178,10 @@ export const trainerMembersModule = {
           const rawPayload = formData(form);
           
           const savedSessions = await Promise.all(memberIds.map(async (memberId) => {
+            const client = (context.data.members || []).find((m) => m.id === memberId);
             const payload = {
               memberId,
+              uid: client?.uid || "",
               trainerId: me.id,
               date: rawPayload.date || today(),
               templateId: rawPayload.templateId || "",
@@ -217,11 +219,13 @@ export const trainerMembersModule = {
           return;
         }
         await withButtonLoading(button, async () => {
+          const client = (context.data.members || []).find((m) => m.id === memberId);
           const saved = await context.services.data.save(collections.assignments, {
             memberId,
+            uid: client?.uid || "",
             trainerId: me.id,
             templateId,
-            assignedAt: today()
+            assignedAt: new Date().toISOString()
           });
           context.toast("Module assigned.");
           context.applyChange(collections.assignments, saved);
@@ -243,14 +247,16 @@ export const trainerMembersModule = {
         return;
       }
       await withButtonLoading(bulkForm.querySelector("[type='submit']"), async () => {
-        const savedAssignments = await Promise.all(memberIds.map((memberId) =>
-          context.services.data.save(collections.assignments, {
+        const savedAssignments = await Promise.all(memberIds.map((memberId) => {
+          const client = (context.data.members || []).find((m) => m.id === memberId);
+          return context.services.data.save(collections.assignments, {
             memberId,
+            uid: client?.uid || "",
             trainerId: me.id,
             templateId,
-            assignedAt: today()
-          })
-        ));
+            assignedAt: new Date().toISOString()
+          });
+        }));
         savedAssignments.forEach((assignment) => context.applyChange(collections.assignments, assignment));
         context.toast(`Module assigned to ${memberIds.length} clients.`);
         bulkForm.reset();

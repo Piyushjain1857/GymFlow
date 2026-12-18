@@ -288,8 +288,8 @@ export const membersModule = {
         <div class="panel-heading"><h2 data-pause-heading>Pause Membership</h2></div>
         <p class="panel-hint" data-pause-member-name style="font-weight:600"></p>
         <div class="form-grid" id="pause-fields">
-          <label>Pause from<input name="pauseStart" type="date" required /></label>
-          <label>Expected return<input name="returnDate" type="date" required /></label>
+          <label>Pause from<input name="pauseStart" type="date" /></label>
+          <label>Expected return<input name="returnDate" type="date" /></label>
           <label class="wide">Reason<input name="reason" maxlength="120" placeholder="Injury, travel, etc." /></label>
         </div>
         <div class="form-grid hidden" id="resume-fields">
@@ -490,6 +490,7 @@ export const membersModule = {
           return;
         }
         const isNew = !payload.id;
+        if (isNew && !payload.uid) payload.uid = "";
         const measurements = {
           weight:  payload.initWeight  || "",
           bmi:     payload.initBmi     || "",
@@ -537,6 +538,7 @@ export const membersModule = {
           if (isNew && hasMeasurements) {
             const progressRecord = {
               memberId: saved.id,
+              uid:      saved.uid || "",
               date:    payload.joinDate || today(),
               weight:  measurements.weight,
               bmi:     measurements.bmi,
@@ -568,6 +570,7 @@ export const membersModule = {
 
             const paymentRecord = {
               memberId: saved.id,
+              uid: saved.uid || "",
               planId: saved.planId,
               originalPrice: stdPrice,
               discountType: discType,
@@ -694,9 +697,15 @@ export const membersModule = {
           confirmText: "Delete member"
         });
         if (!ok) return;
-        await context.services.data.remove(collections.members, button.dataset.deleteMember);
-        context.toast("Member deleted.");
-        context.applyRemoval(collections.members, button.dataset.deleteMember);
+        await withButtonLoading(button, async () => {
+          try {
+            await context.services.data.remove(collections.members, button.dataset.deleteMember);
+            context.toast("Member deleted.");
+            context.applyRemoval(collections.members, button.dataset.deleteMember);
+          } catch (err) {
+            context.toast(err.message || "Failed to delete member.");
+          }
+        });
       });
     });
 
@@ -713,6 +722,8 @@ export const membersModule = {
       const isPause = mode === "pause";
       pauseFields.classList.toggle("hidden", !isPause);
       resumeFields.classList.toggle("hidden", isPause);
+      pauseForm.pauseStart.required = isPause;
+      pauseForm.returnDate.required = isPause;
       pauseHeading.textContent = isPause ? "Pause Membership" : "Resume Membership";
       pauseSubmit.textContent  = isPause ? "Confirm pause"   : "Confirm resume";
       pauseForm.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -795,11 +806,9 @@ export const membersModule = {
 
           const updatedMember = { ...member, status: "Paused", endDate: addDays(member.endDate, durationDays) };
           const savedMember   = await context.services.data.save(collections.members, updatedMember);
-          context.applyChange(collections.members, savedMember);
-
           context.toast(`${member.fullName}'s membership paused. End date extended by ${durationDays} days.`);
-          pauseForm.classList.add("hidden");
-          pauseForm.reset();
+          context.applyChange(collections.members, savedMember);
+          root.querySelector("#pause-form")?.classList.add("hidden");
         });
 
       } else {
@@ -822,14 +831,12 @@ export const membersModule = {
           const newEndDate    = unusedDays > 0 ? addDays(member.endDate, -unusedDays) : member.endDate;
           const updatedMember = { ...member, status: "", endDate: newEndDate };
           const savedMember   = await context.services.data.save(collections.members, updatedMember);
-          context.applyChange(collections.members, savedMember);
-
           const msg = unusedDays > 0
             ? `Resumed. ${unusedDays} unused days refunded from end date.`
             : "Membership resumed.";
           context.toast(msg);
-          pauseForm.classList.add("hidden");
-          pauseForm.reset();
+          context.applyChange(collections.members, savedMember);
+          root.querySelector("#pause-form")?.classList.add("hidden");
         });
       }
     });
@@ -896,9 +903,9 @@ function row(member, plans, trainers) {
       data-status="${escapeHtml(status)}"
       data-plan="${escapeHtml(member.planId || "")}"
       data-trainer="${escapeHtml(member.assignedTrainer || "")}"
-      data-streak="${member.currentStreak || 0}"
-      data-points="${member.points || 0}"
-      data-expiry="${member.endDate || ""}"
+      data-streak="${escapeHtml(String(member.currentStreak || 0))}"
+      data-points="${escapeHtml(String(member.points || 0))}"
+      data-expiry="${escapeHtml(member.endDate || "")}"
       data-name="${escapeHtml((member.fullName || "").toLowerCase())}">
       ${nameCell(member.fullName, member.mobile || member.email || "", member.avatarUrl || "")}
       <span data-label="Plan">${escapeHtml(findName(plans, member.planId))}</span>

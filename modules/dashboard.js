@@ -26,6 +26,10 @@ export const dashboardModule = {
     const revenueToday = payments.filter((payment) => payment.date === today).reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
     const revenueMonth = payments.filter((payment) => String(payment.date || "").startsWith(month)).reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
     const attendanceToday = attendance.filter((record) => record.date === today).length;
+    const trainers = data.trainers || [];
+    const activeTrainers = trainers.filter((t) => t.status !== "Pending").length;
+    const trainersToday = new Set((data.trainer_attendance || []).filter((r) => r.date === today).map((r) => r.trainerId)).size;
+    const assignedClients = members.filter((m) => Boolean(m.assignedTrainer)).length;
     const upcoming = members
       .map((member) => ({ ...member, computedStatus: memberStatus(member), remaining: daysUntil(member.endDate) }))
       .filter((member) => member.computedStatus !== "Paused" && member.remaining <= 7)
@@ -54,6 +58,9 @@ export const dashboardModule = {
         ${metric("Expired", expired)}
         ${metric("Paused Members", paused)}
         ${metric("Pending Payments", payments.filter((payment) => payment.status === "Pending" || payment.status === "Partial").length)}
+        ${metric("Active Trainers", activeTrainers)}
+        ${metric("Trainers In Today", trainersToday)}
+        ${metric("Assigned Clients", assignedClients)}
       </div>
  
       <div class="split-grid">
@@ -283,9 +290,18 @@ function renderMemberDashboard(context) {
       <div class="panel-heading"><h2>Today</h2></div>
       ${
         checkedInToday
-          ? `<p class="panel-hint">✅ You're checked in today. See you at the gym!</p>`
+          ? `<p class="panel-hint">✅ You're checked in today. See you at the gym!</p>
+             <div class="button-row">
+               <a class="ghost-button" href="#/attendance"><span class="material-symbols-outlined">qr_code_2</span>View My QR Pass</a>
+               <a class="ghost-button" href="#/ai-coach"><span class="material-symbols-outlined">smart_toy</span>Ask AI Coach</a>
+               <a class="ghost-button" href="#/diet-planner"><span class="material-symbols-outlined">restaurant</span>Diet Planner</a>
+             </div>`
           : `<p class="panel-hint">You haven't checked in yet today.</p>
-             <a class="primary-button" href="#/attendance"><span class="material-symbols-outlined">how_to_reg</span>Check in now</a>`
+             <div class="button-row">
+               <a class="primary-button" href="#/attendance"><span class="material-symbols-outlined">qr_code_2</span>Show QR Pass &amp; Check In</a>
+               <a class="ghost-button" href="#/ai-coach"><span class="material-symbols-outlined">smart_toy</span>Ask AI Coach</a>
+               <a class="ghost-button" href="#/diet-planner"><span class="material-symbols-outlined">restaurant</span>Diet Planner</a>
+             </div>`
       }
     </section>
     ${renderCommunityFeed(context)}

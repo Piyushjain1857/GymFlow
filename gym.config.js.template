@@ -19,6 +19,10 @@ window.GYM_CONFIG = {
   //
   colorTheme: "neon-lime",
 
+  // Optional Cloudflare Worker API URL for QR verification, Razorpay, WhatsApp & AI.
+  // Leave blank to run in local/mock test mode without deploying a Worker.
+  workerUrl: "",
+
   firebase: {
     apiKey: "YOUR_FIREBASE_API_KEY",
     authDomain: "YOUR_PROJECT.firebaseapp.com",

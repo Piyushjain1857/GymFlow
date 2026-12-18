@@ -9,7 +9,9 @@ export const myPaymentsModule = {
     const mine = me
       ? allPayments.filter((payment) => payment.memberId === me.id)
       : [];
-    const total = mine.reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
+    const total = mine
+      .filter((p) => p.status === "Paid" || p.status === "Partial")
+      .reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
 
     return `
       ${pageHeader("My Payments")}
@@ -26,18 +28,21 @@ export const myPaymentsModule = {
                 ${mine
                   .map(
                     (payment) => {
-                      const origPrice = Number(payment.originalPrice || (payment.amount + (payment.discountAmount || 0)));
-                      const discAmt = Number(payment.discountAmount || (origPrice > payment.amount ? origPrice - payment.amount : 0));
+                      const amt = Number(payment.amount || 0);
+                      const dAmt = Number(payment.discountAmount || 0);
+                      const origPrice = Number(payment.originalPrice || (amt + dAmt));
+                      const discAmt = Number(payment.discountAmount || (origPrice > amt ? origPrice - amt : 0));
                       const discTag = discAmt > 0 ? `<small style="display:block; color:#10b981; font-size:0.75rem; font-weight:600;">(Discount -${money(discAmt, currency)})</small>` : "";
+                      const rzpRef = payment.razorpayPaymentId ? ` · Ref ${escapeHtml(payment.razorpayPaymentId)}` : "";
                       return `
                         <div class="table-row">
-                          <span><strong>${escapeHtml(payment.receiptNumber || payment.id)}</strong><small>${dateLabel(payment.date)} via ${escapeHtml(payment.method || "-")}</small></span>
-                          <span>${escapeHtml(findName(plans, payment.planId))}</span>
-                          <span>
-                            ${money(payment.amount, currency)}
+                          <span data-label="Receipt"><strong>${escapeHtml(payment.receiptNumber || payment.id)}</strong><small>${dateLabel(payment.date)} via ${escapeHtml(payment.method || "-")}${rzpRef}</small></span>
+                          <span data-label="Plan">${escapeHtml(findName(plans, payment.planId))}</span>
+                          <span data-label="Amount">
+                            ${money(amt, currency)}
                             ${discTag}
                           </span>
-                          <span><mark class="status ${statusClass(payment.status)}">${escapeHtml(payment.status || "-")}</mark></span>
+                          <span data-label="Status"><mark class="status ${statusClass(payment.status)}">${escapeHtml(payment.status || "-")}</mark></span>
                         </div>
                       `;
                     }

@@ -692,7 +692,13 @@ export const myWorkoutModule = {
           });
 
           const mySchedules = (context.data.workout_schedules || []).filter(s => s.memberId === me.id);
-          const weeklyScheduleDoc = mySchedules.find(s => s.type === "schedule") || { type: "schedule", memberId: me.id, gymId: me.gymId };
+          const weeklyScheduleDoc = mySchedules.find(s => s.type === "schedule") || {
+            type: "schedule",
+            memberId: me.id,
+            uid: context.profile?.uid || me.uid || "",
+            gymId: me.gymId
+          };
+          weeklyScheduleDoc.uid = weeklyScheduleDoc.uid || context.profile?.uid || me.uid || "";
           weeklyScheduleDoc.schedule = scheduleObj;
           weeklyScheduleDoc.gymId = me.gymId;
 
@@ -989,30 +995,35 @@ export const myWorkoutModule = {
       }
 
       await withButtonLoading(btn, async () => {
-        const payload = {
-          memberId: context.myMember.id,
-          gymId: context.myMember.gymId,
-          date: activeWorkout.date || today(),
-          routineName: activeWorkout.routineName || "Workout",
-          durationMinutes: Number(activeWorkout.durationMinutes) || 60,
-          notes: activeWorkout.notes || "",
-          private: activeWorkout.private || false,
-          exercises: finalEx.map(ex => ({
-            name: ex.name,
-            sets: ex.sets.map(s => ({
-              weight: s.weight ? Number(s.weight) : 0,
-              reps: s.reps ? Number(s.reps) : 0,
-              rpe: s.rpe ? Number(s.rpe) : ""
+        try {
+          const payload = {
+            memberId: context.myMember.id,
+            uid: context.profile?.uid || context.myMember.uid || "",
+            gymId: context.myMember.gymId,
+            date: activeWorkout.date || today(),
+            routineName: activeWorkout.routineName || "Workout",
+            durationMinutes: Number(activeWorkout.durationMinutes) || 60,
+            notes: activeWorkout.notes || "",
+            private: activeWorkout.private || false,
+            exercises: finalEx.map(ex => ({
+              name: ex.name,
+              sets: ex.sets.map(s => ({
+                weight: s.weight ? Number(s.weight) : 0,
+                reps: s.reps ? Number(s.reps) : 0,
+                rpe: s.rpe ? Number(s.rpe) : ""
+              }))
             }))
-          }))
-        };
+          };
 
-        const saved = await context.services.data.save(collections.workoutLogs, payload);
-        clearActiveWorkout();
-        context.applyChange(collections.workoutLogs, saved);
-        await awardPointsAndBadges(context, "workout", { workout: payload });
-        this.activeTab = "history";
-        // Local state update via applyChange is already handled; re-render view without data re-fetch
+          const saved = await context.services.data.save(collections.workoutLogs, payload);
+          clearActiveWorkout();
+          context.applyChange(collections.workoutLogs, saved);
+          await awardPointsAndBadges(context, "workout", { workout: payload });
+          this.activeTab = "history";
+          await context.refreshView();
+        } catch (err) {
+          context.toast(err.message || "Failed to save workout.");
+        }
       }, "Saving...");
     });
 
@@ -1138,6 +1149,7 @@ export const myWorkoutModule = {
         name,
         type: "routine",
         memberId: context.myMember.id,
+        uid: context.profile?.uid || context.myMember.uid || "",
         gymId: context.myMember.gymId,
         exercisesStructured
       };
@@ -1280,7 +1292,12 @@ export const myWorkoutModule = {
 function getActiveWorkout() {
   if (typeof localStorage === "undefined") return null;
   const data = localStorage.getItem("gymflow.active_workout");
-  return data ? JSON.parse(data) : null;
+  if (!data) return null;
+  try {
+    return JSON.parse(data);
+  } catch {
+    return null;
+  }
 }
 
 function saveActiveWorkout(active) {

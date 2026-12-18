@@ -14,7 +14,10 @@ export const collections = {
   exerciseLibrary: "exercise_library",
   workoutLogs: "workout_logs",
   workoutSchedules: "workout_schedules",
-  badges: "badges"
+  badges: "badges",
+  messageLogs: "message_logs",
+  fitnessChats: "fitness_chats",
+  dietPlans: "diet_plans"
 };
 
 export function escapeHtml(value = "") {
@@ -36,17 +39,27 @@ export function money(value, currency = "INR") {
 
 export function dateLabel(value) {
   if (!value) return "-";
-  return new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", year: "numeric" }).format(new Date(value));
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  return new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", year: "numeric" }).format(d);
 }
 
 export function today() {
-  return new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
 export function addDays(value, days) {
   const date = value ? new Date(value) : new Date();
+  if (Number.isNaN(date.getTime())) return today();
   date.setDate(date.getDate() + Number(days || 0));
-  return date.toISOString().slice(0, 10);
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
 export function daysUntil(value) {
@@ -125,24 +138,55 @@ export function downloadJson(filename, payload) {
   URL.revokeObjectURL(url);
 }
 
-const SHEETJS_URL = "https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js";
-let sheetJsPromise = null;
+const scriptPromises = new Map();
 
-export function loadSheetJs() {
-  if (window.XLSX) return Promise.resolve(window.XLSX);
-  if (sheetJsPromise) return sheetJsPromise;
+export function loadExternalScript(src, checkGlobal, errorMessage = "Could not load external library.") {
+  const existing = checkGlobal();
+  if (existing) return Promise.resolve(existing);
+  if (scriptPromises.has(src)) return scriptPromises.get(src);
 
-  sheetJsPromise = new Promise((resolve, reject) => {
+  const promise = new Promise((resolve, reject) => {
     const script = document.createElement("script");
-    script.src = SHEETJS_URL;
-    script.onload = () => (window.XLSX ? resolve(window.XLSX) : reject(new Error("SheetJS failed to initialise.")));
+    script.src = src;
+    script.async = true;
+    script.onload = () => {
+      const loaded = checkGlobal();
+      if (loaded) resolve(loaded);
+      else {
+        scriptPromises.delete(src);
+        reject(new Error(errorMessage));
+      }
+    };
     script.onerror = () => {
-      sheetJsPromise = null;
-      reject(new Error("Could not load the Excel export library. Check your connection and try again."));
+      scriptPromises.delete(src);
+      reject(new Error(errorMessage));
     };
     document.head.appendChild(script);
   });
-  return sheetJsPromise;
+
+  scriptPromises.set(src, promise);
+  return promise;
+}
+
+const SHEETJS_URL = "https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js";
+const QRCODE_URL = "https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js";
+const HTML5_QRCODE_URL = "https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js";
+const RAZORPAY_CHECKOUT_URL = "https://checkout.razorpay.com/v1/checkout.js";
+
+export function loadSheetJs() {
+  return loadExternalScript(SHEETJS_URL, () => window.XLSX, "Could not load the Excel export library. Check your connection and try again.");
+}
+
+export function loadQrCodeLib() {
+  return loadExternalScript(QRCODE_URL, () => window.qrcode, "Could not load QR generator library.");
+}
+
+export function loadHtml5QrCodeLib() {
+  return loadExternalScript(HTML5_QRCODE_URL, () => window.Html5Qrcode, "Could not load camera QR scanner library.");
+}
+
+export function loadRazorpayCheckout() {
+  return loadExternalScript(RAZORPAY_CHECKOUT_URL, () => window.Razorpay, "Could not load Razorpay Checkout. Check your connection.");
 }
 
 export async function exportToExcel(filename, sheets) {
@@ -514,18 +558,18 @@ export function showExerciseModal(exercise) {
       <div style="display: flex; flex-direction: column; gap: 12px; max-height: 70vh; overflow-y: auto;">
         ${gifUrl ? `
           <div style="display: flex; justify-content: center; background: #fff; border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; max-height: 280px; padding: 10px;">
-            <img src="${gifUrl}" alt="${escapeHtml(exercise.name)}" style="max-width: 100%; height: auto; object-fit: contain;" />
+            <img src="${escapeHtml(gifUrl)}" alt="${escapeHtml(exercise.name)}" style="max-width: 100%; height: auto; object-fit: contain;" />
           </div>
         ` : ''}
         <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-          <span style="background: var(--surface-light, rgba(255,255,255,0.05)); border: 1px solid var(--line); padding: 4px 8px; border-radius: var(--r-sm); font-size: 0.85em;">Category: <strong>${escapeHtml(exercise.category)}</strong></span>
-          <span style="background: var(--surface-light, rgba(255,255,255,0.05)); border: 1px solid var(--line); padding: 4px 8px; border-radius: var(--r-sm); font-size: 0.85em;">Target: <strong>${escapeHtml(exercise.target)}</strong></span>
-          <span style="background: var(--surface-light, rgba(255,255,255,0.05)); border: 1px solid var(--line); padding: 4px 8px; border-radius: var(--r-sm); font-size: 0.85em;">Equipment: <strong>${escapeHtml(exercise.equipment)}</strong></span>
+          <span style="background: var(--surface-light, rgba(255,255,255,0.05)); border: 1px solid var(--line); padding: 4px 8px; border-radius: var(--r-sm); font-size: 0.85em;">Category: <strong>${escapeHtml(exercise.category || "-")}</strong></span>
+          <span style="background: var(--surface-light, rgba(255,255,255,0.05)); border: 1px solid var(--line); padding: 4px 8px; border-radius: var(--r-sm); font-size: 0.85em;">Target: <strong>${escapeHtml(exercise.target || "-")}</strong></span>
+          <span style="background: var(--surface-light, rgba(255,255,255,0.05)); border: 1px solid var(--line); padding: 4px 8px; border-radius: var(--r-sm); font-size: 0.85em;">Equipment: <strong>${escapeHtml(exercise.equipment || "-")}</strong></span>
         </div>
         <div style="border-top: 1px solid var(--line); padding-top: 10px;">
           <h3 style="margin-top: 0; margin-bottom: 8px; font-size: 1.1rem;">Instructions</h3>
           <ol style="padding-left: 20px; margin: 0; line-height: 1.55; color: var(--text);">
-            ${exercise.steps.map(step => `<li style="margin-bottom: 8px;">${escapeHtml(step)}</li>`).join('')}
+            ${(Array.isArray(exercise.steps) ? exercise.steps : []).map(step => `<li style="margin-bottom: 8px;">${escapeHtml(step)}</li>`).join('')}
           </ol>
         </div>
       </div>
@@ -1094,10 +1138,16 @@ export async function awardPointsAndBadges(context, actionType, details = {}) {
     }
   });
 
-  // Save member
+  // Save member (under hardened Firebase rules, member-side gamification writes may be
+  // restricted to server/owner; catch gracefully so check-ins/logs never fail).
   if (pointsEarned > 0 || newlyUnlockedBadges.length > 0 || updatedMember.currentStreak !== me.currentStreak) {
-    const saved = await context.services.data.save(collections.members, updatedMember);
-    context.applyChange(collections.members, saved);
+    try {
+      const saved = await context.services.data.save(collections.members, updatedMember);
+      context.applyChange(collections.members, saved);
+    } catch (err) {
+      if (context.services?.mode !== "firebase") throw err;
+      console.warn("Gamification member sync deferred:", err?.message || err);
+    }
 
     // Celebrate!
     if (newlyUnlockedBadges.length > 0 || newlyHitPRs.length > 0) {
@@ -1240,8 +1290,12 @@ export function getBadgeCss(badgeId, isUnlocked) {
 }
 
 export function renderBadgeIcon(badgeId, isUnlocked) {
-  const fill = isUnlocked ? "url(#badge-bg)" : "var(--surface-soft)";
-  const stroke = isUnlocked ? "url(#badge-border)" : "var(--line)";
+  const uidSuffix = Math.random().toString(36).slice(2, 7);
+  const bgId = `badge-bg-${uidSuffix}`;
+  const borderId = `badge-border-${uidSuffix}`;
+  const ribbonId = `ribbon-bg-${uidSuffix}`;
+  const fill = isUnlocked ? `url(#${bgId})` : "var(--surface-soft)";
+  const stroke = isUnlocked ? `url(#${borderId})` : "var(--line)";
   
   const levels = {
     "streak-starter": "bronze",
@@ -1259,16 +1313,16 @@ export function renderBadgeIcon(badgeId, isUnlocked) {
     if (level === "gold") {
       gradients = `
         <defs>
-          <linearGradient id="badge-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+          <linearGradient id="${bgId}" x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stop-color="#FFF9C4" />
             <stop offset="50%" stop-color="#FBC02D" />
             <stop offset="100%" stop-color="#F57F17" />
           </linearGradient>
-          <linearGradient id="badge-border" x1="0%" y1="0%" x2="100%" y2="100%">
+          <linearGradient id="${borderId}" x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stop-color="#FFEE58" />
             <stop offset="100%" stop-color="#E65100" />
           </linearGradient>
-          <linearGradient id="ribbon-bg" x1="0%" y1="0%" x2="0%" y2="100%">
+          <linearGradient id="${ribbonId}" x1="0%" y1="0%" x2="0%" y2="100%">
             <stop offset="0%" stop-color="#FFEE58" />
             <stop offset="100%" stop-color="#F57F17" />
           </linearGradient>
@@ -1277,16 +1331,16 @@ export function renderBadgeIcon(badgeId, isUnlocked) {
     } else if (level === "silver") {
       gradients = `
         <defs>
-          <linearGradient id="badge-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+          <linearGradient id="${bgId}" x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stop-color="#ECEFF1" />
             <stop offset="50%" stop-color="#CFD8DC" />
             <stop offset="100%" stop-color="#78909C" />
           </linearGradient>
-          <linearGradient id="badge-border" x1="0%" y1="0%" x2="100%" y2="100%">
+          <linearGradient id="${borderId}" x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stop-color="#ECEFF1" />
             <stop offset="100%" stop-color="#37474F" />
           </linearGradient>
-          <linearGradient id="ribbon-bg" x1="0%" y1="0%" x2="0%" y2="100%">
+          <linearGradient id="${ribbonId}" x1="0%" y1="0%" x2="0%" y2="100%">
             <stop offset="0%" stop-color="#CFD8DC" />
             <stop offset="100%" stop-color="#78909C" />
           </linearGradient>
@@ -1295,16 +1349,16 @@ export function renderBadgeIcon(badgeId, isUnlocked) {
     } else {
       gradients = `
         <defs>
-          <linearGradient id="badge-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+          <linearGradient id="${bgId}" x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stop-color="#FFE0B2" />
             <stop offset="50%" stop-color="#FFB74D" />
             <stop offset="100%" stop-color="#E65100" />
           </linearGradient>
-          <linearGradient id="badge-border" x1="0%" y1="0%" x2="100%" y2="100%">
+          <linearGradient id="${borderId}" x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stop-color="#FFCC80" />
             <stop offset="100%" stop-color="#BF360C" />
           </linearGradient>
-          <linearGradient id="ribbon-bg" x1="0%" y1="0%" x2="0%" y2="100%">
+          <linearGradient id="${ribbonId}" x1="0%" y1="0%" x2="0%" y2="100%">
             <stop offset="0%" stop-color="#FFCC80" />
             <stop offset="100%" stop-color="#E65100" />
           </linearGradient>
@@ -1324,7 +1378,7 @@ export function renderBadgeIcon(badgeId, isUnlocked) {
   } else if (badgeId === "consistency-50" || badgeId === "consistency-100" || badgeId === "consistency-250") {
     const num = badgeId.split("-")[1];
     const textColor = isUnlocked ? "#ffffff" : "var(--muted)";
-    const ribColor = isUnlocked ? "url(#ribbon-bg)" : "var(--line)";
+    const ribColor = isUnlocked ? `url(#${ribbonId})` : "var(--line)";
     graphic = `
       <path d="M 35 18 L 65 18 L 65 66 L 50 54 L 35 66 Z" fill="${ribColor}" />
       <text x="50" y="40" font-size="17" font-weight="900" text-anchor="middle" dominant-baseline="central" fill="${textColor}">${num}</text>
@@ -1654,7 +1708,8 @@ export function getAugmentedPayments(context) {
   });
 
   members.forEach((member) => {
-    if (member.planId && !memberPaymentSet.has(member.id)) {
+    const status = memberStatus(member);
+    if (member.planId && !memberPaymentSet.has(member.id) && status !== "Pending" && member.paymentStatus !== "Pending") {
       const plan = plans.find((p) => p.id === member.planId);
       const amount = plan ? Number(plan.price || 0) : 0;
       const cleanMemberId = String(member.id || "OLD").replace(/[^a-zA-Z0-9]/g, "");
@@ -1668,7 +1723,7 @@ export function getAugmentedPayments(context) {
         date: member.startDate || member.joinDate || today(),
         method: "Cash",
         collectedBy: "Owner",
-        status: member.status === "Expired" ? "Expired" : "Paid",
+        status: status === "Expired" ? "Expired" : "Paid",
         receiptNumber: `RCPT-MEM-${receiptHash}`,
         notes: `Admission fee for ${plan ? plan.planName : "Membership"}`
       });

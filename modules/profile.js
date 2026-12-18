@@ -320,15 +320,22 @@ export const profileModule = {
       submitBtn.disabled = true;
       try {
         const mobileVal = editForm.querySelector("[name='mobile']")?.value.trim() || "";
-        await context.services.auth.updateProfile({
-          name,
-          avatarUrl: selectedAvatar,
-          ...(role === "owner" ? { mobile: mobileVal } : {})
-        });
+        if (role !== "guest") {
+          await context.services.auth.updateProfile({
+            name,
+            avatarUrl: selectedAvatar,
+            ...(role === "owner" ? { mobile: mobileVal } : {})
+          });
+        } else {
+          context.profile.name = name;
+          context.profile.avatarUrl = selectedAvatar;
+          localStorage.setItem("gymflow.guest.profile", JSON.stringify(context.profile));
+        }
 
         if (role === "member" && context.myMember) {
-          const updatedMember = {
-            ...context.myMember,
+          const safeMemberPatch = {
+            id: context.myMember.id,
+            uid: context.profile.uid,
             fullName: name,
             avatarUrl: selectedAvatar,
             mobile: mobileVal,
@@ -358,28 +365,29 @@ export const profileModule = {
             initThigh: editForm.querySelector("[name='initThigh']")?.value ? parseFloat(editForm.querySelector("[name='initThigh']").value) : ""
           };
 
-          updatedMember.initBmi = calcBmi(updatedMember.initWeight, updatedMember.initHeight);
+          safeMemberPatch.initBmi = calcBmi(safeMemberPatch.initWeight, safeMemberPatch.initHeight);
 
-          const savedMember = await context.services.data.save("members", updatedMember);
+          const savedMember = await context.services.data.save("members", safeMemberPatch);
           context.applyChange("members", savedMember);
 
-          // Record measurements as per date for analytics
-          const todayStr = new Date().toISOString().slice(0, 10);
+          // Record measurements as per date for analytics (include uid for member-scoped reads)
+          const todayStr = new Date().toLocaleDateString("en-CA");
           const progressRecords = context.data.progress_records || [];
           const existingTodayRecord = progressRecords.find(r => r.memberId === context.myMember.id && r.date === todayStr);
 
           const progressRecord = {
             ...(existingTodayRecord || {}),
+            uid: context.profile.uid,
             memberId: context.myMember.id,
             date: todayStr,
-            weight: updatedMember.initWeight,
-            bmi: updatedMember.initBmi,
-            bodyFat: updatedMember.initBodyFat,
-            waist: updatedMember.initWaist,
-            chest: updatedMember.initChest,
-            hip: updatedMember.initHip,
-            bicep: updatedMember.initBicep,
-            thigh: updatedMember.initThigh,
+            weight: safeMemberPatch.initWeight,
+            bmi: safeMemberPatch.initBmi,
+            bodyFat: safeMemberPatch.initBodyFat,
+            waist: safeMemberPatch.initWaist,
+            chest: safeMemberPatch.initChest,
+            hip: safeMemberPatch.initHip,
+            bicep: safeMemberPatch.initBicep,
+            thigh: safeMemberPatch.initThigh,
             notes: existingTodayRecord?.notes || "Profile update"
           };
 
@@ -393,8 +401,9 @@ export const profileModule = {
         }
 
         if (role === "trainer" && context.myTrainer) {
-          const updatedTrainer = {
-            ...context.myTrainer,
+          const safeTrainerPatch = {
+            id: context.myTrainer.id,
+            uid: context.profile.uid,
             name,
             avatarUrl: selectedAvatar,
             mobile: mobileVal,
@@ -402,7 +411,7 @@ export const profileModule = {
             experience: editForm.querySelector("[name='experience']")?.value.trim() || "",
             certifications: editForm.querySelector("[name='certifications']")?.value.trim() || ""
           };
-          const savedTrainer = await context.services.data.save("trainers", updatedTrainer);
+          const savedTrainer = await context.services.data.save("trainers", safeTrainerPatch);
           context.applyChange("trainers", savedTrainer);
         }
 

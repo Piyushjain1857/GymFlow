@@ -19,6 +19,9 @@ import { trainerMembersModule } from "./modules/trainer-members.js";
 import { myWorkoutModule } from "./modules/my-workout.js";
 import { profileModule } from "./modules/profile.js";
 import { leaderboardModule } from "./modules/leaderboard.js";
+import { aiAssistantModule } from "./modules/ai-assistant.js";
+import { dietPlannerModule } from "./modules/diet-planner.js";
+import { enqueueSafeOperation, getOfflineQueue, isSafeOfflineCollection, reconcileOfflineQueue } from "./lib/offline-queue.js";
 import { CARTOON_AVATARS, escapeHtml, getExercises, memberStatus, getAvatarUrl } from "./modules/utils.js";
 
 const appRoot = document.querySelector("#app");
@@ -49,6 +52,8 @@ const nav = [
   ["my-membership", "My Membership", "card_membership", ["member", "guest"]],
   ["my-payments", "My Payments", "receipt_long", ["member"]],
   ["my-workout", "My Workout", "fitness_center", ["member", "guest"]],
+  ["ai-coach", "AI Coach", "smart_toy", ["member", "guest"]],
+  ["diet-planner", "Diet Planner", "restaurant", ["member", "guest"]],
   ["trainer-checkin", "Check In", "how_to_reg", ["trainer"]],
   ["my-checkins", "My Check-ins", "history", ["trainer"]],
   ["trainer-members", "My Clients", "group", ["trainer"]],
@@ -75,6 +80,8 @@ const modules = {
   "my-checkins": trainerCheckinModule,
   "trainer-members": trainerMembersModule,
   "my-workout": myWorkoutModule,
+  "ai-coach": aiAssistantModule,
+  "diet-planner": dietPlannerModule,
   profile: profileModule,
   settings: settingsModule
 };
@@ -101,7 +108,10 @@ const collectionNames = [
   "exercise_library",
   "workout_logs",
   "workout_schedules",
-  "badges"
+  "badges",
+  "message_logs",
+  "fitness_chats",
+  "diet_plans"
 ];
 
 const state = {
@@ -185,23 +195,31 @@ async function boot() {
         }
       }
     }
+    if (nextRoute !== "members") {
+      if (membersModule.activeMemberId) membersModule.activeMemberId = null;
+      if (membersModule.activeView) membersModule.activeView = "list";
+    }
+    if (nextRoute !== "trainer-members") {
+      if (trainerMembersModule.activeMemberId) trainerMembersModule.activeMemberId = null;
+      if (trainerMembersModule.activeView) trainerMembersModule.activeView = "list";
+    }
+    if (nextRoute !== "payments") {
+      if (paymentsModule.activeReceiptPaymentId) paymentsModule.activeReceiptPaymentId = null;
+      if (paymentsModule.activeView) paymentsModule.activeView = "list";
+      if (paymentsModule.prefilledMemberId) paymentsModule.prefilledMemberId = null;
+    }
+    if (nextRoute !== "renewals") {
+      if (renewalsModule.activeView) renewalsModule.activeView = "list";
+      if (renewalsModule.prefilledMemberId) renewalsModule.prefilledMemberId = null;
+    }
     state.route = nextRoute;
     if (state.profile?.role === "guest") {
-      const allowedGuestRoutes = ["dashboard", "my-workout", "progress", "my-membership", "profile"];
+      const allowedGuestRoutes = ["dashboard", "my-workout", "ai-coach", "diet-planner", "progress", "my-membership", "profile"];
       if (!allowedGuestRoutes.includes(state.route)) {
         location.hash = "#/dashboard";
         return;
       }
     }
-    if (membersModule.activeMemberId) membersModule.activeMemberId = null;
-    if (membersModule.activeView) membersModule.activeView = "list";
-    if (trainerMembersModule.activeMemberId) trainerMembersModule.activeMemberId = null;
-    if (trainerMembersModule.activeView) trainerMembersModule.activeView = "list";
-    if (paymentsModule.activeReceiptPaymentId) paymentsModule.activeReceiptPaymentId = null;
-    if (paymentsModule.activeView) paymentsModule.activeView = "list";
-    if (paymentsModule.prefilledMemberId) paymentsModule.prefilledMemberId = null;
-    if (renewalsModule.activeView) renewalsModule.activeView = "list";
-    if (renewalsModule.prefilledMemberId) renewalsModule.prefilledMemberId = null;
     reportsModule.activeTab = "analytics";
     await reloadData(state.route);
     render();
@@ -306,7 +324,42 @@ async function boot() {
     }
   });
 
+  window.addEventListener("online", async () => {
+    renderOfflineBanner();
+    const uid = state.profile?.uid;
+    if (uid && state.services?.mode === "firebase") {
+      const res = await reconcileOfflineQueue({
+        uid,
+        dataService: state.services.data,
+        onSynced: (col, doc) => applyChange(col, doc)
+      });
+      if (res.synced > 0) {
+        showToast(`Back online: synced ${res.synced} queued item(s).`);
+      }
+    }
+  });
+
+  window.addEventListener("offline", () => {
+    renderOfflineBanner();
+  });
+
   render();
+}
+
+function renderOfflineBanner() {
+  const banner = document.querySelector("#offline-status-banner");
+  if (!banner) return;
+  const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+  const queued = getOfflineQueue(state.profile?.uid).length;
+  if (!offline && queued === 0) {
+    banner.classList.add("hidden");
+    banner.textContent = "";
+    return;
+  }
+  banner.classList.remove("hidden");
+  banner.textContent = offline
+    ? `Offline mode — payments, QR check-in, WhatsApp & AI require internet.${queued ? ` (${queued} safe item(s) queued for sync)` : ""}`
+    : `${queued} queued offline item(s) pending sync.`;
 }
 
 // Global collections loaded on boot/login
@@ -314,30 +367,42 @@ const GLOBAL_COLLECTIONS = ["members", "trainers", "membership_plans"];
 
 // Route to collection mapping
 const ROUTE_SCOPES = {
-  dashboard: ["payments", "attendance"],
+  dashboard: ["payments", "attendance", "trainer_attendance", "workout_logs"],
+  members: ["membership_pauses", "progress_records", "workout_logs", "workout_schedules", "badges"],
   payments: ["payments"],
   "my-payments": ["payments"],
   workouts: ["workout_templates", "workout_assignments", "workout_sessions", "workout_logs", "exercise_library"],
-  "my-workout": ["workout_templates", "workout_assignments", "workout_sessions", "workout_logs", "exercise_library"],
-  progress: ["progress_records"],
+  "my-workout": ["workout_templates", "workout_assignments", "workout_sessions", "workout_logs", "workout_schedules", "exercise_library"],
+  "ai-coach": ["fitness_chats", "workout_assignments", "workout_templates", "progress_records"],
+  "diet-planner": ["diet_plans", "progress_records"],
+  progress: ["progress_records", "workout_logs", "badges"],
   attendance: ["attendance", "trainer_attendance"],
   "trainer-checkin": ["attendance", "trainer_attendance"],
   "my-checkins": ["attendance", "trainer_attendance"],
+  "trainer-members": ["workout_templates", "workout_assignments", "workout_sessions", "progress_records", "workout_logs", "workout_schedules", "badges"],
   renewals: ["membership_pauses", "payments"],
-  reminders: ["reminders"],
+  reminders: ["reminders", "message_logs"],
   leaderboard: ["attendance", "progress_records", "badges"],
   reports: ["payments", "attendance", "progress_records"],
-  trainers: ["workout_assignments", "workout_sessions"],
+  trainers: ["workout_assignments", "workout_sessions", "trainer_attendance"],
   settings: [],
-  profile: [],
+  profile: ["progress_records"],
   "my-membership": ["payments"]
 };
 
+const ROLE_BLOCKED_COLLECTIONS = {
+  trainer: new Set(["payments", "reminders", "membership_pauses", "message_logs"]),
+  member: new Set(["trainer_attendance", "reminders", "message_logs"])
+};
+
 // Fetch settings + scoped collections into state. Sets state.error on failure.
-async function reloadData(targetRoute = state.route) {
+async function reloadData(targetRoute = state.route, { forceSettings = false } = {}) {
   try {
+    const role = state.profile?.role || "owner";
+    const blocked = ROLE_BLOCKED_COLLECTIONS[role];
     const routeCollections = ROUTE_SCOPES[targetRoute] || [];
-    const needed = [...new Set([...GLOBAL_COLLECTIONS, ...routeCollections])];
+    const needed = [...new Set([...GLOBAL_COLLECTIONS, ...routeCollections])]
+      .filter((name) => !blocked || !blocked.has(name));
 
     if (state.profile?.role === "guest") {
       if (!state.settings) {
@@ -382,16 +447,21 @@ async function reloadData(targetRoute = state.route) {
       return;
     }
 
-    // For owner role, bypass cache for check-ins so attendance is always freshly fetched from database
+    // For owner role, throttle attendance cache invalidation to reduce redundant Firestore reads
+    const nowMs = Date.now();
     if (state.profile?.role === "owner" && needed.includes("attendance")) {
-      delete state.data.attendance;
+      if (!state._lastAttendanceFetch || nowMs - state._lastAttendanceFetch > 30000) {
+        delete state.data.attendance;
+        state._lastAttendanceFetch = nowMs;
+      }
     }
 
     // Filter out collections already loaded in state.data
     const toFetch = needed.filter((name) => !state.data[name]);
 
     const promises = [];
-    if (!state.settings) {
+    const shouldFetchSettings = !state.settings || forceSettings;
+    if (shouldFetchSettings) {
       promises.push(state.services.data.getSettings());
     }
 
@@ -404,7 +474,7 @@ async function reloadData(targetRoute = state.route) {
     const results = await Promise.all(promises);
 
     let resultIdx = 0;
-    if (!state.settings) {
+    if (shouldFetchSettings) {
       state.settings = results[resultIdx++];
     }
 
@@ -770,13 +840,48 @@ async function refreshData() {
   await seedGripGymPlansIfNeeded();
   await seedWorkoutTemplatesIfNeeded();
   state.loading = false;
+  window.addEventListener("online", async () => {
+    renderOfflineBanner();
+    const uid = state.profile?.uid;
+    if (uid && state.services?.mode === "firebase") {
+      const res = await reconcileOfflineQueue({
+        uid,
+        dataService: state.services.data,
+        onSynced: (col, doc) => applyChange(col, doc)
+      });
+      if (res.synced > 0) {
+        showToast(`Back online: synced ${res.synced} queued item(s).`);
+      }
+    }
+  });
+
+  window.addEventListener("offline", () => {
+    renderOfflineBanner();
+  });
+
   render();
+}
+
+function renderOfflineBanner() {
+  const banner = document.querySelector("#offline-status-banner");
+  if (!banner) return;
+  const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+  const queued = getOfflineQueue(state.profile?.uid).length;
+  if (!offline && queued === 0) {
+    banner.classList.add("hidden");
+    banner.textContent = "";
+    return;
+  }
+  banner.classList.remove("hidden");
+  banner.textContent = offline
+    ? `Offline mode — payments, QR check-in, WhatsApp & AI require internet.${queued ? ` (${queued} safe item(s) queued for sync)` : ""}`
+    : `${queued} queued offline item(s) pending sync.`;
 }
 
 // Scoped refresh: reload data but re-render only the current module's #view,
 // avoiding a full shell rebuild (no flicker / scroll jump). Used after form saves.
-async function refreshView() {
-  await reloadData(state.route);
+async function refreshView(options = {}) {
+  await reloadData(state.route, options);
   if (state.error) {
     render(); // surface the error screen via the full renderer
     return;
@@ -1041,6 +1146,7 @@ Total members listed: ${(state.data.members || []).length}</pre>
           <button class="ghost-button" data-action="logout">Sign out</button>
         </div>
       </header>
+      <div id="offline-status-banner" class="hidden" style="margin:8px 24px 0; padding:10px 14px; border-radius:var(--r-sm); background:var(--warning-bg); color:var(--warning); border:1px solid var(--warning); font-size:0.84rem; font-weight:600;"></div>
       <section class="content-panel" id="view">${currentModule.render(makeContext())}</section>
     </main>
     <div class="toast ${state.toast ? "show" : ""}">${state.toast}</div>
@@ -1048,6 +1154,7 @@ Total members listed: ${(state.data.members || []).length}</pre>
   `;
 
   bindAppEvents();
+  renderOfflineBanner();
   currentModule.bind?.(document.querySelector("#view"), makeContext());
 }
 
@@ -1073,6 +1180,31 @@ function makeContext() {
   const myTrainer = (state.data.trainers || []).find((t) => t.uid === state.profile?.uid) || null;
 
   const services = { ...state.services };
+  if (state.services?.mode === "firebase" && state.profile?.role !== "guest") {
+    const baseData = state.services.data;
+    services.data = {
+      ...baseData,
+      async save(collection, doc) {
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+          if (!isSafeOfflineCollection(collection)) {
+            throw new Error(`You are offline. '${collection}' requires an active internet connection.`);
+          }
+          const queuedDoc = {
+            ...doc,
+            id: doc.id || `offline_${Date.now().toString(36)}`,
+            uid: doc.uid || state.profile?.uid || "",
+            gymId: state.profile?.gymId || "",
+            updatedAt: new Date().toISOString()
+          };
+          enqueueSafeOperation(state.profile?.uid, { collection, action: "save", payload: queuedDoc });
+          renderOfflineBanner();
+          showToast("Saved offline — will sync automatically when online.");
+          return queuedDoc;
+        }
+        return baseData.save(collection, doc);
+      }
+    };
+  }
   if (state.profile?.role === "guest") {
     services.data = {
       ...services.data,
@@ -1114,6 +1246,9 @@ function makeContext() {
     myMemberId: myMember?.id || null,
     myTrainer,
     myTrainerId: myTrainer?.id || null,
+    setSettings(nextSettings) {
+      state.settings = nextSettings;
+    },
     navigate(route) {
       location.hash = `#/${route}`;
     },

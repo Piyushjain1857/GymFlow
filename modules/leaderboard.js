@@ -135,7 +135,7 @@ export const leaderboardModule = {
     const WEIGHT_CLASSES = ["Under 65kg", "65-75kg", "75-85kg", "85kg+"];
 
     // ── Summary stats for current filtered view ───────────────────────────────
-    const champion   = filtered[0];
+    const champion   = [...filtered].sort((a, b) => b.points - a.points || a.fullName.localeCompare(b.fullName))[0];
     const byStreak   = [...filtered].sort((a, b) => b.streak - a.streak)[0];
     const byActive   = [...filtered].sort((a, b) => b.monthlyCheckins - a.monthlyCheckins)[0];
     const totalPts   = filtered.reduce((s, m) => s + m.points, 0);
@@ -181,9 +181,9 @@ export const leaderboardModule = {
               ${escapeHtml(m.fullName)}
             </div>
             <div style="display:flex; align-items:center; gap:6px; margin-top:3px; flex-wrap:wrap;">
-              ${m.gender && m.gender !== "Not specified" ? `<span class="lb-tag">${m.gender}</span>` : ""}
-              ${ageStr ? `<span class="lb-tag lb-tag-teal">${ageStr}</span>` : ""}
-              <span class="lb-tag">${m.weightClass}</span>
+              ${m.gender && m.gender !== "Not specified" ? `<span class="lb-tag">${escapeHtml(m.gender)}</span>` : ""}
+              ${ageStr ? `<span class="lb-tag lb-tag-teal">${escapeHtml(ageStr)}</span>` : ""}
+              <span class="lb-tag">${escapeHtml(m.weightClass)}</span>
               <span style="font-size:0.73rem; color:var(--text-muted); margin-left:2px;">${subVal} ${subUnit}</span>
             </div>
           </div>
@@ -254,7 +254,7 @@ export const leaderboardModule = {
 
     const genderOptions = [
       `<option value="All">All Genders</option>`,
-      ...gendersPresent.map((g) => `<option value="${g}" ${lb.filterGender === g ? "selected" : ""}>${g}</option>`),
+      ...gendersPresent.map((g) => `<option value="${escapeHtml(g)}" ${lb.filterGender === g ? "selected" : ""}>${escapeHtml(g)}</option>`),
     ].join("");
 
     const ageOptions = [

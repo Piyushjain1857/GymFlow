@@ -1,4 +1,5 @@
-import { collections, dateLabel, daysUntil, emptyState, escapeHtml, findName, formData, memberStatus, nameCell, optionList, pageHeader, today, withButtonLoading, awardPointsAndBadges } from "./utils.js";
+import { collections, dateLabel, daysUntil, emptyState, escapeHtml, findName, formData, loadHtml5QrCodeLib, loadQrCodeLib, memberStatus, nameCell, optionList, pageHeader, statusClass, today, withButtonLoading, awardPointsAndBadges } from "./utils.js";
+import { getWorkerUrl, issueQrPass, revokeQrPass, verifyAndRecordQrCheckin } from "../lib/api-client.js";
 
 export const attendanceModule = {
   render(context) {
@@ -45,6 +46,28 @@ export const attendanceModule = {
         <article class="metric"><span>This Month</span><strong>${monthCount}</strong></article>
         <article class="metric"><span>Total Records</span><strong>${records.length}</strong></article>
       </div>
+      <section class="panel stack" id="qr-scanner-panel" style="margin-bottom: 18px;">
+        <div class="panel-heading" style="flex-wrap: wrap; gap: 8px;">
+          <h2>QR Check-In Scanner</h2>
+          <span class="badge">${getWorkerUrl() ? "Server Verified" : "Local Verification"}</span>
+          <div style="margin-left: auto; display: flex; gap: 8px;">
+            <button class="primary-button compact" type="button" data-action="start-qr-scan">
+              <span class="material-symbols-outlined">qr_code_scanner</span> Start Camera
+            </button>
+            <button class="ghost-button compact hidden" type="button" data-action="stop-qr-scan">
+              Stop Camera
+            </button>
+          </div>
+        </div>
+        <div id="qr-scanner-container" class="hidden" style="max-width: 340px; margin: 0 auto; width: 100%; border-radius: var(--r-md); overflow: hidden; border: 1px solid var(--line);">
+          <div id="qr-reader-region"></div>
+        </div>
+        <form id="qr-manual-form" style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <input name="qrPayload" type="text" placeholder="Scan or paste member QR token (GFQR1:...)" autocomplete="off" style="flex: 1; min-width: 220px;" required />
+          <button class="ghost-button" type="submit">Verify &amp; Check In</button>
+        </form>
+        <div id="qr-scan-result" class="hidden" style="padding: 12px 14px; border-radius: var(--r-md); border: 1px solid var(--line);"></div>
+      </section>
       <div class="work-grid">
         <form class="panel stack" id="attendance-form">
           <div class="panel-heading"><h2>Check In</h2></div>
@@ -122,6 +145,116 @@ export const attendanceModule = {
       });
     });
 
+    // ── QR Scanner (Owner / Trainer) ──
+    const startScanBtn = root.querySelector("[data-action='start-qr-scan']");
+    const stopScanBtn = root.querySelector("[data-action='stop-qr-scan']");
+    const scannerWrap = root.querySelector("#qr-scanner-container");
+    const resultBox = root.querySelector("#qr-scan-result");
+    const manualQrForm = root.querySelector("#qr-manual-form");
+    let html5Scanner = null;
+    let scanCooldown = false;
+
+    const showScanResult = (ok, title, detail, statusBadge = "") => {
+      if (!resultBox) return;
+      resultBox.classList.remove("hidden");
+      resultBox.style.background = ok ? "rgba(16, 185, 129, 0.1)" : "var(--danger-bg, rgba(220, 38, 38, 0.1))";
+      resultBox.style.borderColor = ok ? "var(--teal, #10b981)" : "var(--danger, #dc2626)";
+      resultBox.innerHTML = `
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+          <div>
+            <strong style="display:block; color:${ok ? "var(--teal-ink, #059669)" : "var(--danger, #dc2626)"};">${escapeHtml(title)}</strong>
+            <span style="font-size:0.85rem; color:var(--text-muted);">${escapeHtml(detail)}</span>
+          </div>
+          ${statusBadge ? `<mark class="status ${statusClass(statusBadge)}">${escapeHtml(statusBadge)}</mark>` : ""}
+        </div>
+      `;
+    };
+
+    const processQrToken = async (rawPayload) => {
+      if (scanCooldown) return;
+      scanCooldown = true;
+      try {
+        const res = await verifyAndRecordQrCheckin(context, rawPayload);
+        showScanResult(
+          true,
+          `Checked in: ${res.memberName}`,
+          `Membership expires ${dateLabel(res.endDate)} · Verified via QR`,
+          res.membershipStatus || "Active"
+        );
+        context.toast(`QR check-in recorded for ${res.memberName}`);
+        if (res.attendance) {
+          context.data.attendance = [res.attendance, ...(context.data.attendance || [])];
+          const table = root.querySelector(".checkins-table");
+          if (table) {
+            const head = table.querySelector(".table-head");
+            const temp = document.createElement("div");
+            temp.innerHTML = row(res.attendance, context.data.members || [], context.data.trainers || []);
+            if (head && temp.firstElementChild) head.after(temp.firstElementChild);
+          }
+        }
+      } catch (err) {
+        const payload = err.payload || {};
+        showScanResult(
+          false,
+          payload.memberName ? `${payload.memberName}: Check-in Blocked` : "QR Verification Failed",
+          err.message || "Invalid or expired QR pass.",
+          payload.membershipStatus || ""
+        );
+        context.toast(err.message || "QR check-in failed.");
+      } finally {
+        setTimeout(() => { scanCooldown = false; }, 1800);
+      }
+    };
+
+    const stopScanner = async () => {
+      if (html5Scanner) {
+        try {
+          await html5Scanner.stop();
+          html5Scanner.clear();
+        } catch {}
+        html5Scanner = null;
+      }
+      scannerWrap?.classList.add("hidden");
+      stopScanBtn?.classList.add("hidden");
+      startScanBtn?.classList.remove("hidden");
+    };
+
+    startScanBtn?.addEventListener("click", async () => {
+      await withButtonLoading(startScanBtn, async () => {
+        try {
+          const Html5Qrcode = await loadHtml5QrCodeLib();
+          scannerWrap?.classList.remove("hidden");
+          startScanBtn.classList.add("hidden");
+          stopScanBtn?.classList.remove("hidden");
+          html5Scanner = new Html5Qrcode("qr-reader-region");
+          await html5Scanner.start(
+            { facingMode: "environment" },
+            { fps: 10, qrbox: { width: 220, height: 220 } },
+            (decodedText) => {
+              processQrToken(decodedText);
+            },
+            () => {}
+          );
+        } catch (err) {
+          await stopScanner();
+          showScanResult(false, "Camera Unavailable", err?.message || "Grant camera permission or paste token manually.");
+        }
+      }, "Starting...");
+    });
+
+    stopScanBtn?.addEventListener("click", stopScanner);
+
+    manualQrForm?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const raw = manualQrForm.qrPayload.value.trim();
+      if (!raw) return;
+      await withButtonLoading(manualQrForm.querySelector("[type='submit']"), async () => {
+        scanCooldown = false;
+        await processQrToken(raw);
+        manualQrForm.reset();
+      }, "Verifying...");
+    });
+
     root.querySelector("[data-action='refresh-checkins']")?.addEventListener("click", async () => {
       const refreshBtn = root.querySelector("[data-action='refresh-checkins']");
       await withButtonLoading(refreshBtn, async () => {
@@ -187,13 +320,20 @@ export const attendanceModule = {
         return;
       }
       await withButtonLoading(form.querySelector("[type='submit']"), async () => {
-        const saved = await context.services.data.save(collections.attendance, formData(form));
-        context.toast("Attendance recorded.");
-        form.reset();
-        form.date.value = today();
-        form.time.value = new Date().toTimeString().slice(0, 5);
-        memberSearch.setCustomValidity("");
-        context.applyChange(collections.attendance, saved);
+        try {
+          const payload = formData(form);
+          const selectedMember = (context.data.members || []).find((m) => m.id === payload.memberId);
+          if (selectedMember?.uid) payload.uid = selectedMember.uid;
+          const saved = await context.services.data.save(collections.attendance, payload);
+          context.toast("Attendance recorded.");
+          form.reset();
+          form.date.value = today();
+          form.time.value = new Date().toTimeString().slice(0, 5);
+          memberSearch.setCustomValidity("");
+          context.applyChange(collections.attendance, saved);
+        } catch (err) {
+          context.toast(err.message || "Failed to record attendance.");
+        }
       });
     });
 
@@ -233,9 +373,32 @@ function renderMemberAttendance(context) {
   return `
     ${pageHeader("Check-ins")}
     <div class="work-grid">
-      <section class="panel stack">
-        <div class="panel-heading"><h2>Check In</h2></div>
-        <p class="panel-hint">${checkedInToday ? "You've already checked in today — feel free to check in again for another session." : "Tap below to record your visit."}</p>
+      <section class="panel stack" id="member-qr-pass-panel">
+        <div class="panel-heading" style="flex-wrap:wrap; gap:8px;">
+          <h2>My QR Check-In Pass</h2>
+          <span class="badge">${getWorkerUrl() ? "Live Pass" : "Demo Pass"}</span>
+        </div>
+        <p class="panel-hint">Show this QR at the gym desk. It carries a random revocable token with no personal details and refreshes automatically.</p>
+        <div id="member-qr-box" style="display:flex; flex-direction:column; align-items:center; justify-content:center; padding:18px; background:#ffffff; border-radius:var(--r-md); border:1px solid var(--line); min-height:220px;">
+          <span style="color:#475569; font-size:0.9rem;">Generating secure QR pass...</span>
+        </div>
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:0.85rem;">
+          <span id="member-qr-timer" style="color:var(--text-muted); font-weight:600;">--</span>
+          <div style="display:flex; gap:8px;">
+            <button class="ghost-button compact" type="button" data-action="refresh-qr">
+              <span class="material-symbols-outlined" style="font-size:16px;">refresh</span> Refresh
+            </button>
+            <button class="ghost-button compact" type="button" data-action="revoke-qr">
+              <span class="material-symbols-outlined" style="font-size:16px;">block</span> Revoke
+            </button>
+          </div>
+        </div>
+        <details style="font-size:0.8rem; color:var(--text-muted);">
+          <summary style="cursor:pointer;">Show token code (manual desk fallback)</summary>
+          <code id="member-qr-token-text" style="display:block; word-break:break-all; margin-top:6px; padding:8px; border-radius:var(--r-sm); background:var(--surface-strong);">--</code>
+        </details>
+        <hr style="border:none; border-top:1px solid var(--line); margin:4px 0;" />
+        <p class="panel-hint">${checkedInToday ? "You've already checked in today — feel free to check in again for another session." : "Or tap below for manual self check-in."}</p>
         <button class="primary-button" data-self-checkin type="button"><span class="material-symbols-outlined">how_to_reg</span>Check in now</button>
       </section>
       <section class="panel">
@@ -266,7 +429,78 @@ function renderMemberAttendance(context) {
 function bindMemberAttendance(root, context) {
   const button = root.querySelector("[data-self-checkin]");
   const me = context.myMember;
-  if (!button || !me) return;
+  if (!me) return;
+
+  const qrBox = root.querySelector("#member-qr-box");
+  const qrTimer = root.querySelector("#member-qr-timer");
+  const qrTokenText = root.querySelector("#member-qr-token-text");
+  const refreshQrBtn = root.querySelector("[data-action='refresh-qr']");
+  const revokeQrBtn = root.querySelector("[data-action='revoke-qr']");
+  let countdownId = null;
+
+  const renderPass = async () => {
+    if (!qrBox) return;
+    if (countdownId) clearInterval(countdownId);
+    try {
+      const pass = await issueQrPass(context);
+      if (qrTokenText) qrTokenText.textContent = pass.qrPayload;
+      try {
+        const qrcode = await loadQrCodeLib();
+        const qr = qrcode(0, "M");
+        qr.addData(pass.qrPayload);
+        qr.make();
+        qrBox.innerHTML = qr.createSvgTag({ scalable: true, margin: 2 });
+        const svg = qrBox.querySelector("svg");
+        if (svg) {
+          svg.style.width = "190px";
+          svg.style.height = "190px";
+          svg.style.maxWidth = "100%";
+        }
+      } catch {
+        qrBox.innerHTML = `<code style="color:#111; font-size:0.8rem; word-break:break-all;">${escapeHtml(pass.qrPayload)}</code>`;
+      }
+
+      const expMs = Date.parse(pass.expiresAt);
+      const tick = () => {
+        if (!document.body.contains(qrBox)) {
+          clearInterval(countdownId);
+          return;
+        }
+        const sec = Math.max(0, Math.floor((expMs - Date.now()) / 1000));
+        const mm = String(Math.floor(sec / 60)).padStart(2, "0");
+        const ss = String(sec % 60).padStart(2, "0");
+        if (qrTimer) qrTimer.textContent = sec > 0 ? `Expires in ${mm}:${ss}` : "Pass expired — refreshing...";
+        if (sec <= 0) {
+          clearInterval(countdownId);
+          renderPass();
+        }
+      };
+      tick();
+      countdownId = setInterval(tick, 1000);
+    } catch (err) {
+      qrBox.innerHTML = `<span style="color:#dc2626; font-size:0.9rem; text-align:center;">${escapeHtml(err.message || "Could not generate QR pass.")}</span>`;
+      if (qrTimer) qrTimer.textContent = "Unavailable";
+    }
+  };
+
+  renderPass();
+
+  refreshQrBtn?.addEventListener("click", async () => {
+    await withButtonLoading(refreshQrBtn, renderPass, "Refreshing...");
+  });
+
+  revokeQrBtn?.addEventListener("click", async () => {
+    await withButtonLoading(revokeQrBtn, async () => {
+      if (countdownId) clearInterval(countdownId);
+      await revokeQrPass(context);
+      if (qrBox) qrBox.innerHTML = `<span style="color:#475569; font-size:0.9rem;">QR pass revoked. Click Refresh to issue a new pass.</span>`;
+      if (qrTimer) qrTimer.textContent = "Revoked";
+      if (qrTokenText) qrTokenText.textContent = "--";
+      context.toast("QR pass revoked.");
+    }, "Revoking...");
+  });
+
+  if (!button) return;
   button.addEventListener("click", async () => {
     const status = me.status === "Pending" ? "Pending" : memberStatus(me);
     if (status !== "Active" && status !== "Expiring Soon") {
@@ -274,13 +508,18 @@ function bindMemberAttendance(root, context) {
       return;
     }
     await withButtonLoading(button, async () => {
-      const saved = await context.services.data.save(collections.attendance, {
-        memberId: me.id,
-        date: today(),
-        time: new Date().toTimeString().slice(0, 5)
-      });
-      context.applyChange(collections.attendance, saved);
-      await awardPointsAndBadges(context, "checkin");
+      try {
+        const saved = await context.services.data.save(collections.attendance, {
+          memberId: me.id,
+          uid: context.profile?.uid || me.uid || "",
+          date: today(),
+          time: new Date().toTimeString().slice(0, 5)
+        });
+        context.applyChange(collections.attendance, saved);
+        await awardPointsAndBadges(context, "checkin");
+      } catch (err) {
+        context.toast(err.message || "Failed to check in.");
+      }
     }, "Checking in...");
   });
 }

@@ -1,10 +1,14 @@
-import { collections, dateLabel, emptyState, escapeHtml, findName, formData, nameCell, optionList, pageHeader, today, trendChart, withButtonLoading, getBadgeCss, renderBadgeIcon, getMemberTier, getBadgeClass } from "./utils.js";
+import { calcBmi, collections, dateLabel, emptyState, escapeHtml, findName, formData, nameCell, optionList, pageHeader, today, trendChart, withButtonLoading, renderBadgeIcon, getMemberTier, getBadgeClass } from "./utils.js";
 
 const METRICS = [
   { key: "weight", label: "Weight (kg)", color: "var(--teal)" },
   { key: "bmi", label: "BMI", color: "var(--primary-strong)" },
   { key: "bodyFat", label: "Body Fat %", color: "#c36f2d" },
-  { key: "waist", label: "Waist (cm)", color: "var(--ink-soft)" }
+  { key: "chest", label: "Chest (cm)", color: "#6366f1" },
+  { key: "waist", label: "Waist (cm)", color: "var(--ink-soft)" },
+  { key: "hip", label: "Hip (cm)", color: "#ec4899" },
+  { key: "bicep", label: "Bicep (cm)", color: "#10b981" },
+  { key: "thigh", label: "Thigh (cm)", color: "#f59e0b" }
 ];
 
 export const progressModule = {
@@ -14,7 +18,7 @@ export const progressModule = {
       return renderMemberProgress(context);
     }
     const { data } = context;
-    const records = data.progress_records || [];
+    const records = [...(data.progress_records || [])].sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
     const members = data.members || [];
     const firstMember = members[0]?.id || "";
 
@@ -26,11 +30,15 @@ export const progressModule = {
           <div class="form-grid">
             <label>Member<select name="memberId" required><option value="">Select member</option>${optionList(members, "fullName")}</select></label>
             <label>Date<input name="date" type="date" value="${today()}" required /></label>
-            <label>Weight kg<input name="weight" type="number" min="0" step="0.1" /></label>
-            <label>BMI<input name="bmi" type="number" min="0" step="0.1" /></label>
+            <label>Weight (kg)<input name="weight" type="number" min="0" step="0.1" /></label>
+            <label>Height (cm)<input name="height" type="number" min="0" step="0.5" /></label>
+            <label>BMI (auto if blank)<input name="bmi" type="number" min="0" step="0.1" /></label>
             <label>Body fat %<input name="bodyFat" type="number" min="0" step="0.1" /></label>
-            <label>Chest cm<input name="chest" type="number" min="0" step="0.1" /></label>
-            <label>Waist cm<input name="waist" type="number" min="0" step="0.1" /></label>
+            <label>Chest (cm)<input name="chest" type="number" min="0" step="0.1" /></label>
+            <label>Waist (cm)<input name="waist" type="number" min="0" step="0.1" /></label>
+            <label>Hip (cm)<input name="hip" type="number" min="0" step="0.1" /></label>
+            <label>Bicep (cm)<input name="bicep" type="number" min="0" step="0.1" /></label>
+            <label>Thigh (cm)<input name="thigh" type="number" min="0" step="0.1" /></label>
             <label class="wide">Notes<textarea name="notes" rows="2"></textarea></label>
           </div>
           <button class="primary-button" type="submit"><span class="material-symbols-outlined">add</span>Save progress</button>
@@ -75,11 +83,31 @@ export const progressModule = {
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       await withButtonLoading(form.querySelector("[type='submit']"), async () => {
-        const saved = await context.services.data.save(collections.progress, formData(form));
-        context.toast("Progress saved.");
-        form.reset();
-        form.date.value = today();
-        context.applyChange(collections.progress, saved);
+        try {
+          const payload = formData(form);
+          const selectedMember = (context.data.members || []).find((m) => m.id === payload.memberId);
+          if (selectedMember?.uid) payload.uid = selectedMember.uid;
+          if (!payload.bmi && payload.weight && payload.height) {
+            payload.bmi = calcBmi(parseFloat(payload.weight), parseFloat(payload.height));
+          }
+          const saved = await context.services.data.save(collections.progress, payload);
+          context.toast("Progress saved.");
+          form.reset();
+          form.date.value = today();
+          context.applyChange(collections.progress, saved);
+        } catch (err) {
+          context.toast(err.message || "Failed to save progress.");
+        }
+      });
+    });
+
+    root.querySelectorAll("[data-delete-progress]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        await withButtonLoading(btn, async () => {
+          await context.services.data.remove(collections.progress, btn.dataset.deleteProgress);
+          context.toast("Progress record removed.");
+          context.applyRemoval(collections.progress, btn.dataset.deleteProgress);
+        });
       });
     });
 
@@ -311,6 +339,7 @@ function row(record, members) {
       <span data-label="Weight">${escapeHtml(record.weight || "-")} kg</span>
       <span data-label="BMI">${escapeHtml(record.bmi || "-")}</span>
       <span data-label="Notes"><small>${escapeHtml(record.notes || "")}</small></span>
+      <span class="row-actions"><button class="icon-btn" data-delete-progress="${escapeHtml(record.id)}" title="Delete"><span class="material-symbols-outlined">delete</span></button></span>
     </div>
   `;
 }

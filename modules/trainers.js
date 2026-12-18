@@ -56,6 +56,39 @@ export const trainersModule = {
          </button>`
       : "";
 
+    const allSessions = data.workout_sessions || [];
+    const trainerAtt = data.trainer_attendance || [];
+    const performanceSummary = `
+      <section class="panel" style="margin-top:18px;">
+        <div class="panel-heading">
+          <h2>Trainer Performance Summary</h2>
+          <span>${trainers.length} trainers</span>
+        </div>
+        ${
+          trainers.length
+            ? `<div class="data-table">
+                <div class="table-head"><span>Trainer</span><span>Assigned Clients</span><span>Sessions</span><span>Assignments</span><span>Check-ins</span></div>
+                ${trainers.map((t) => {
+                  const clientsCount = members.filter((m) => m.assignedTrainer === t.id).length;
+                  const sessionsCount = allSessions.filter((s) => s.trainerId === t.id).length;
+                  const assignCount = allAssignments.filter((a) => a.trainerId === t.id).length;
+                  const checkinsCount = trainerAtt.filter((a) => a.trainerId === t.id).length;
+                  return `
+                    <div class="table-row">
+                      <span data-label="Trainer"><strong>${escapeHtml(t.name)}</strong><small class="row-meta">${escapeHtml(t.specialization || "General")}</small></span>
+                      <span data-label="Assigned Clients">${clientsCount}</span>
+                      <span data-label="Sessions">${sessionsCount}</span>
+                      <span data-label="Assignments">${assignCount}</span>
+                      <span data-label="Check-ins">${checkinsCount}</span>
+                    </div>
+                  `;
+                }).join("")}
+              </div>`
+            : emptyState("No trainers yet", "Add trainers to track performance metrics.")
+        }
+      </section>
+    `;
+
     return `
       ${pageHeader("Trainers")}
       <div class="work-grid">
@@ -82,6 +115,7 @@ export const trainersModule = {
           }
         </section>
       </div>
+      ${performanceSummary}
       ${assignmentOverview}
     `;
   },

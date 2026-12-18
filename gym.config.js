@@ -4,6 +4,9 @@ window.GYM_CONFIG = {
   // Choose one of the 10 available themes. Change this value to rebrand your gym.
   colorTheme: "neon-lime",
 
+  // Optional Cloudflare Worker API URL (leave empty for local/mock mode)
+  workerUrl: "",
+
   firebase: {
     apiKey: "AIzaSyCa8DnD_SWArBLqIxTGe3iDv6DfpBOAdbg",
     authDomain: "gripgymflow.firebaseapp.com",

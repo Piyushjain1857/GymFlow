@@ -24,6 +24,7 @@ export const reportsModule = {
         ? `<div class="button-row">
             <button class="ghost-button" data-export="members" type="button">Members .xlsx</button>
             <button class="ghost-button" data-export="payments" type="button">Payments .xlsx</button>
+            <button class="ghost-button" data-export="revenue" type="button">Revenue .xlsx</button>
             <button class="ghost-button" data-export="attendance" type="button">Attendance .xlsx</button>
             <button class="ghost-button" data-export="renewals" type="button">Renewals .xlsx</button>
             <button class="primary-button" data-export="all" type="button">Export all</button>
@@ -75,13 +76,15 @@ export const reportsModule = {
           const d = new Date();
           d.setDate(d.getDate() - (7 * (7 - i)));
           const start = new Date(d);
-          start.setDate(start.getDate() - start.getDay() + 1); // Monday
+          const diffToMon = start.getDay() === 0 ? -6 : 1 - start.getDay();
+          start.setDate(start.getDate() + diffToMon); // Monday
           const end = new Date(start);
           end.setDate(end.getDate() + 6); // Sunday
+          const fmt = (dt) => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
           return {
             label: `W${i + 1}`,
-            start: start.toISOString().slice(0, 10),
-            end: end.toISOString().slice(0, 10)
+            start: fmt(start),
+            end: fmt(end)
           };
         });
         revValues = weeks.map(w => 
@@ -134,11 +137,19 @@ export const reportsModule = {
 
       attendance.forEach(record => {
         if (!record.date) return;
-        const d = new Date(record.date + "T" + (record.time || "08:00"));
+        const d = new Date(`${record.date}T12:00:00`);
+        if (Number.isNaN(d.getTime())) return;
         let dayIdx = d.getDay();
         dayIdx = dayIdx === 0 ? 6 : dayIdx - 1; // Mon=0, Sun=6
 
-        const hour = parseInt((record.time || "08:00").split(":")[0], 10);
+        const rawTime = String(record.time || "08:00").trim();
+        const match = rawTime.match(/^(\d{1,2})(?::\d{2})?\s*(AM|PM)?/i);
+        let hour = match ? parseInt(match[1], 10) : 8;
+        if (match?.[2]) {
+          const ampm = match[2].toUpperCase();
+          if (ampm === "PM" && hour < 12) hour += 12;
+          if (ampm === "AM" && hour === 12) hour = 0;
+        }
         timeBlocks.forEach((tb, tbIdx) => {
           if (hour >= tb.start && hour < tb.end) {
             heatmapData[dayIdx][tbIdx]++;
@@ -372,7 +383,7 @@ export const reportsModule = {
                       const latestDate = memberCheckins.reduce((lat, c) => c.date > lat ? c.date : lat, "");
                       const formattedDate = latestDate ? dateLabel(latestDate) : "Never";
                       
-                      const phone = member.whatsapp || member.mobile || "";
+                      const phone = member.whatsappNumber || member.whatsapp || member.mobile || "";
                       const formattedPhone = phone.replace(/[^0-9]/g, "");
                       const message = `Hey ${member.fullName}! We missed you at ${settings?.gymName || "the gym"} lately. Hope everything is going well! Let us know when you plan to drop by next.`;
                       const waUrl = `https://wa.me/${formattedPhone ? formattedPhone : ""}?text=${encodeURIComponent(message)}`;
@@ -761,11 +772,28 @@ function buildSheets(kind, context) {
   const builders = {
     members: () => [membersSheet(context)],
     payments: () => [paymentsSheet(context)],
+    revenue: () => [revenueSheet(context)],
     attendance: () => [attendanceSheet(context)],
     renewals: () => [renewalsSheet(context)],
-    all: () => [membersSheet(context), paymentsSheet(context), attendanceSheet(context), renewalsSheet(context)]
+    all: () => [membersSheet(context), paymentsSheet(context), revenueSheet(context), attendanceSheet(context), renewalsSheet(context)]
   };
   return (builders[kind] || builders.all)();
+}
+
+function revenueSheet({ data, settings }) {
+  const byMonth = new Map();
+  for (const p of (data.payments || [])) {
+    const month = String(p.date || "").slice(0, 7) || "Unknown";
+    const entry = byMonth.get(month) || { Month: month, Paid: 0, Pending: 0, Refunded: 0, Transactions: 0, Currency: settings?.currency || "INR" };
+    const amt = Number(p.amount || 0);
+    if (p.status === "Refunded") entry.Refunded += amt;
+    else if (p.status === "Pending" || p.status === "Partial") entry.Pending += amt;
+    else entry.Paid += amt;
+    entry.Transactions += 1;
+    byMonth.set(month, entry);
+  }
+  const rows = [...byMonth.values()].sort((a, b) => b.Month.localeCompare(a.Month));
+  return { name: "Revenue", rows };
 }
 
 function filenameFor(kind, settings) {
